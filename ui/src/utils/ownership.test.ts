@@ -44,3 +44,19 @@ describe('ownsPod', () => {
     expect(resources.some(resource => ownsPod(resource, candidate))).toBe(want);
   });
 });
+
+// A provider that reports no controller (Kubecost): the pod is matched by the shape of its name.
+describe('ownsPod, for a pod reported without a controller', () => {
+  it.each([
+    ['deployment pod', pod('shop', '', '', 'web-7d4b8c9f5-xk2lm'), true],
+    ['rollout pod', pod('shop', '', '', 'api-6f7c9b8d5-xk2lm'), true],
+    ['statefulset pod', pod('shop', '', '', 'db-2'), true],
+    ['daemonset pod', pod('shop', '', '', 'agent-x7k2m'), true],
+    ['bare pod by its name', pod('shop', '', '', 'debug'), true],
+    ['another deployment named after it', pod('shop', '', '', 'web-api-7d4b8c9f5-xk2lm'), false],
+    ['name without the owner shape', pod('shop', '', '', 'web-cache'), false],
+    ['cronjob, which has no pod shape', pod('shop', '', '', 'report-29906660-24tnl'), false],
+  ])('%s', (_name, candidate, want) => {
+    expect(resources.some(resource => ownsPod(resource, candidate))).toBe(want);
+  });
+});
