@@ -1571,3 +1571,28 @@ func TestMigration013To011_Down_ReturnToTheVersion10Schema(t *testing.T) {
 	}
 	assert.NotContains(t, indexNames(t, db), "idx_cost_actuals_cluster_deployment_namespace")
 }
+
+func TestMigration014_KeepsWhatADayCostBeforeAsItsInitialCost(t *testing.T) {
+	db, m := newDatabaseAt(t, 13)
+	exec(t, db, `INSERT INTO cost_daily (application_namespace, application_name, day, deployment_namespace, scope,
+total_cost, cpu_cost, memory_cost, network_cost, storage_cost) VALUES ('argocd', 'web', '2026-10-01', 'shop', 'application', 5, 2, 2, 1, 0)`)
+
+	require.NoError(t, m.Migrate(14))
+	var initial float64
+	require.NoError(t, db.QueryRowContext(context.Background(), "SELECT initial_total_cost FROM cost_daily").Scan(&initial))
+	assert.InDelta(t, 5, initial, 0, "a day recorded before the migration keeps its value as its initial one")
+}
+
+func TestSaveDailyCosts_NeverReplacesTheInitialCost(t *testing.T) {
+	ctx := context.Background()
+	truncate(t)
+	app := models.AppRef{Namespace: "argocd", Name: "web"}
+	require.NoError(t, testStorage.SaveDailyCosts(ctx, app, "shop", models.ScopeApplication, []models.DailyCost{{Date: "2026-10-02", TotalCost: 3}}))
+	require.NoError(t, testStorage.SaveDailyCosts(ctx, app, "shop", models.ScopeApplication, []models.DailyCost{{Date: "2026-10-02", TotalCost: 4}}))
+
+	var initial, total float64
+	require.NoError(t, testStorage.db.QueryRowContext(ctx,
+		"SELECT initial_total_cost, total_cost FROM cost_daily WHERE day = '2026-10-02'").Scan(&initial, &total))
+	assert.InDelta(t, 3, initial, 0)
+	assert.InDelta(t, 4, total, 0, "the day itself is replaced")
+}
