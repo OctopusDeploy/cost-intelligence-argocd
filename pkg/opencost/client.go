@@ -481,6 +481,30 @@ func WithCluster(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, clusterKey{}, id)
 }
 
+type neighboursKey struct{}
+
+// Neighbours says how the other applications deploying to a namespace bear on what an application
+// there owns, as its current cost knows it: Sole when it is the only one (it then counts what no
+// application lists, pods without a controller carrying an unowned pod label and unmounted volumes, as
+// its own), Peers the pod-owning resources of the others, which an owner label must not take pods from,
+// and Unknown when the others could not be listed (an owner label then claims nothing).
+type Neighbours struct {
+	Sole    bool
+	Peers   models.ManagedResources
+	Unknown bool
+}
+
+// WithNeighbours tells the queries made with the returned context who else deploys to the namespace of
+// the application they measure, so that its daily series is owned by the rules of its current cost.
+func WithNeighbours(ctx context.Context, n Neighbours) context.Context {
+	return context.WithValue(ctx, neighboursKey{}, n)
+}
+
+func neighboursOf(ctx context.Context) Neighbours {
+	n, _ := ctx.Value(neighboursKey{}).(Neighbours)
+	return n
+}
+
 // ClusterOf is the cluster a query made with ctx reads: the one WithCluster named, else the client's
 // own. It is empty for a backend that measures only its own cluster.
 func (c *Client) ClusterOf(ctx context.Context) string {
@@ -1802,17 +1826,18 @@ func (c *Client) GetDailyTimeSeries(
 	c.countShared(&result)
 	c.shareNamespacesInCluster(ctx, &result, namespace, params.Get("window"), true)
 
-	if resources != nil {
-		result = ownedControllers(result, namespace, resources, aggregate == "pod")
+	switch {
+	case resources != nil && aggregate == "pod":
+		result = ownedDailyPods(result, namespace, resources.PodOwners(), neighboursOf(ctx))
+	case resources != nil:
+		result = ownedControllers(result, namespace, resources)
 	}
 	return parseDailyTimeSeries(result, time.Now()), nil
 }
 
-// ownedControllers keeps the controller (or, byPod, pod) allocations the resources own. A day on which none of them
+// ownedControllers keeps the controller allocations the resources own. A day on which none of them
 // ran is left with no entries, and the series skips it.
-func ownedControllers(
-	resp AllocationResponse, namespace string, resources models.ManagedResources, byPod bool,
-) AllocationResponse {
+func ownedControllers(resp AllocationResponse, namespace string, resources models.ManagedResources) AllocationResponse {
 	owned := AllocationResponse{Code: resp.Code, Data: make([]map[string]AllocationData, 0, len(resp.Data))}
 	for _, allocations := range resp.Data {
 		kept := make(map[string]AllocationData)
@@ -1826,16 +1851,7 @@ func ownedControllers(
 			}
 			// Kubecost reports the controller's name but not its kind.
 			owns := false
-			if byPod {
-				pod := alloc.Properties.Pod
-				if pod == "" {
-					pod = key
-				}
-				owns = resources.OwnsPodLabeled(ns, alloc.Properties.ControllerKind, alloc.Properties.Controller, pod, alloc.Properties.Labels)
-				if !owns && alloc.Properties.ControllerKind == "" && alloc.Properties.Controller != "" {
-					owns = resources.OwnsController(ns, alloc.Properties.Controller, alloc.Properties.Labels)
-				}
-			} else if alloc.Properties.ControllerKind == "" {
+			if alloc.Properties.ControllerKind == "" {
 				owns = resources.OwnsController(ns, alloc.Properties.Controller, alloc.Properties.Labels)
 			} else {
 				owns = resources.OwnsPodLabeled(ns, alloc.Properties.ControllerKind, alloc.Properties.Controller, "", alloc.Properties.Labels)
@@ -1845,6 +1861,31 @@ func ownedControllers(
 			}
 		}
 		owned.Data = append(owned.Data, kept)
+	}
+	return owned
+}
+
+// ownedDailyPods keeps the pod allocations of a daily series the resources own, by the rules of the
+// application's current cost (ownedAllocations), so that the two agree. Kubecost reports a controller
+// without its kind, so a pod is also matched by its controller's name. The namespace's only
+// application (n.Sole) also owns the volumes no pod mounts.
+func ownedDailyPods(resp AllocationResponse, namespace string, resources models.ManagedResources, n Neighbours) AllocationResponse {
+	owned := ownedAllocations(resp, namespace, resources, n.Peers, n.Unknown, n.Sole)
+	for i, allocations := range resp.Data {
+		for key, alloc := range allocations {
+			if _, ok := owned.Data[i][key]; ok || isVirtualAllocation(key) {
+				continue
+			}
+			ns := alloc.Properties.Namespace
+			if ns == "" {
+				ns = namespace
+			}
+			byName := alloc.Properties.ControllerKind == "" && alloc.Properties.Controller != "" &&
+				resources.OwnsController(ns, alloc.Properties.Controller, alloc.Properties.Labels)
+			if byName || n.Sole && isUnmountedEntry(alloc, namespace) {
+				owned.Data[i][key] = alloc
+			}
+		}
 	}
 	return owned
 }

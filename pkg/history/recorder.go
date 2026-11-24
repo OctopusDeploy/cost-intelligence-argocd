@@ -195,12 +195,13 @@ func (r *Recorder) RecordOnce(ctx context.Context) error {
 	earliest := utcDay(now).AddDate(0, 0, -r.keepDays)
 
 	var errs []error
-	remote, clusters, err := r.remoteApplications(ctx)
+	remote, clusters, neighbours, err := r.remoteApplications(ctx)
 	if err != nil {
 		// History keeps being recorded without the list, as before Applications were listed; only
 		// the deletes wait for a run that can list.
 		errs = append(errs, err)
 	}
+	listed := err == nil
 	records, err := r.store.ListLatestActuals(ctx)
 	if err != nil {
 		return errors.Join(append(errs, err)...)
@@ -231,7 +232,7 @@ func (r *Recorder) RecordOnce(ctx context.Context) error {
 		if _, isRemote := remote[app]; isRemote {
 			continue
 		}
-		if err := r.recordApp(opencost.WithCluster(ctx, clusters[app]), &records[i], r.reach(now, earliest), last); err != nil {
+		if err := r.recordApp(opencost.WithNeighbours(opencost.WithCluster(ctx, clusters[app]), r.neighbours(neighbours[app], listed)), &records[i], r.reach(now, earliest), last); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", app, err))
 		}
 	}
@@ -244,24 +245,37 @@ func (r *Recorder) RecordOnce(ctx context.Context) error {
 // remoteApplications returns the Applications whose cluster the cost backend doesn't measure, or none
 // without a lister, and the cluster of the backend each of the others is measured in. An Application
 // missing from the list, one deleted since its last record, is in neither.
-func (r *Recorder) remoteApplications(ctx context.Context) (remote map[models.AppRef]exporter.Destination, clusters map[models.AppRef]string, err error) {
+func (r *Recorder) remoteApplications(ctx context.Context) (remote map[models.AppRef]exporter.Destination, clusters map[models.AppRef]string, neighbours map[models.AppRef]opencost.Neighbours, err error) {
 	remote = map[models.AppRef]exporter.Destination{}
 	clusters = map[models.AppRef]string{}
+	neighbours = map[models.AppRef]opencost.Neighbours{}
 	if r.applications == nil {
-		return remote, clusters, nil
+		return remote, clusters, neighbours, nil
 	}
 	apps, err := r.applications.List(ctx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to list applications: %w", err)
+		return nil, nil, nil, fmt.Errorf("failed to list applications: %w", err)
 	}
 	for _, app := range apps {
 		if id, ok := r.scope.ClusterFor(app.Destination); ok {
 			clusters[app.Ref] = id
+			only, found := exporter.SoleApplication(apps, r.scope, id, app.Destination.Namespace)
+			neighbours[app.Ref] = opencost.Neighbours{
+				Sole:  found && only == app.Ref,
+				Peers: exporter.PeerWorkloads(apps, r.scope, id, app.Destination.Namespace, app.Ref),
+			}
 		} else {
 			remote[app.Ref] = app.Destination
 		}
 	}
-	return remote, clusters, nil
+	return remote, clusters, neighbours, nil
+}
+
+// neighbours is n as the daily series of an application is owned by: with the Application list unread
+// (listed is false) the others are unknown, and an owner label claims no pod.
+func (r *Recorder) neighbours(n opencost.Neighbours, listed bool) opencost.Neighbours {
+	n.Unknown = !listed
+	return n
 }
 
 // forget deletes the cost records and history of an application that deploys to another cluster.
