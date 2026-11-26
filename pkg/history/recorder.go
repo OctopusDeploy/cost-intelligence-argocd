@@ -232,7 +232,8 @@ func (r *Recorder) RecordOnce(ctx context.Context) error {
 		if _, isRemote := remote[app]; isRemote {
 			continue
 		}
-		if err := r.recordApp(opencost.WithNeighbours(opencost.WithCluster(ctx, clusters[app]), r.neighbours(neighbours[app], listed)), &records[i], r.reach(now, earliest), last); err != nil {
+		appCtx := opencost.WithNeighbours(opencost.WithCluster(ctx, clusters[app]), r.neighbours(neighbours[app], listed))
+		if err := r.recordApp(appCtx, &records[i], r.reach(now, earliest), last); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", app, err))
 		}
 	}
