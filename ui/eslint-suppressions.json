@@ -1,0 +1,102 @@
+{
+  "src/components/ChargebackView.tsx": {
+    "max-lines-per-function": {
+      "count": 2
+    }
+  },
+  "src/components/ControllerCostTable.tsx": {
+    "max-lines-per-function": {
+      "count": 2
+    }
+  },
+  "src/components/CostActual.tsx": {
+    "complexity": {
+      "count": 1
+    },
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/components/CostBreakdownCard.tsx": {
+    "complexity": {
+      "count": 1
+    },
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/components/CostTrend.tsx": {
+    "complexity": {
+      "count": 1
+    },
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/components/DailyChart.tsx": {
+    "complexity": {
+      "count": 1
+    },
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/components/IdleSpendView.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/components/NamespaceAppsTable.tsx": {
+    "max-lines-per-function": {
+      "count": 2
+    }
+  },
+  "src/components/NamespaceDashboard.tsx": {
+    "complexity": {
+      "count": 1
+    },
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/components/OrphanedPodsNotice.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/components/PeriodChart.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/components/WasteRankingCard.tsx": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/hooks/useDailyRange.ts": {
+    "max-params": {
+      "count": 1
+    }
+  },
+  "src/utils/api.ts": {
+    "max-lines": {
+      "count": 1
+    }
+  },
+  "src/utils/costInsights.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/utils/namespaceApps.ts": {
+    "max-params": {
+      "count": 1
+    }
+  },
+  "src/utils/ranges.ts": {
+    "max-params": {
+      "count": 1
+    }
+  }
+}
