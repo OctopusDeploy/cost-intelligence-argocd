@@ -51,7 +51,7 @@ help:
 	@echo "  make fmt             - Format code"
 	@echo "  make lint            - Run every linter below"
 	@echo "  make lint-go         - golangci-lint"
-	@echo "  make lint-ui         - ESLint and type check for the UI plugin"
+	@echo "  make lint-ui         - ESLint, knip and type check for the UI plugin"
 	@echo "  make lint-helm       - helm lint"
 	@echo "  make lint-prometheus - promtool check and test of the alert rules"
 	@echo "  make lint-actions    - actionlint for .github/workflows"
@@ -294,7 +294,7 @@ lint-go:
 
 lint-ui:
 	@echo "Linting the UI..."
-	cd ui && npm run lint && npm run typecheck
+	cd ui && npm run lint && npm run knip && npm run typecheck
 
 lint-helm:
 	@echo "Linting the Helm chart..."

@@ -29,7 +29,7 @@ export function formatMonthlyChange(amount: number): string {
 export const containerChange = (c: ContainerRightsizing) => c.monthlyChange.cpu + c.monthlyChange.memory;
 
 // recommendedWorkloads are the workloads a recommendation-only VPA has advice for.
-export const recommendedWorkloads = (r: Rightsizing | null | undefined): WorkloadRightsizing[] =>
+const recommendedWorkloads = (r: Rightsizing | null | undefined): WorkloadRightsizing[] =>
   r?.available ? r.workloads.filter(w => w.status === 'recommended' && w.containers.length > 0) : [];
 
 // hasAdvice is whether the VPA's recommendations are worth a card: they save or cost at least a

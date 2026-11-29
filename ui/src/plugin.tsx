@@ -4,13 +4,6 @@ import { RemoteClusterPanel } from './components/RemoteClusterPanel';
 import { AppContext } from './utils/api';
 import { Destination, otherCluster } from './utils/destination';
 
-// Argo CD Plugin Interface
-export const plugin = {
-  name: 'cost-intelligence-argocd',
-  version: '1.0.0',
-  description: 'Display cost metrics for Argo CD applications',
-};
-
 // This component renders in the Application details view
 // It receives props from Argo CD's plugin system
 // Kinds that directly own pods — used to filter status.resources to controllers.
@@ -71,11 +64,4 @@ export const CostIntelligenceTab: React.FC<ApplicationDetailsTabProps> = ({
   }
 
   return <CostPanel appName={appName} appCtx={appCtx} managedControllers={managedControllers} />;
-};
-
-// Export default for Argo CD to detect
-export default {
-  component: CostIntelligenceTab,
-  name: 'Cost Intelligence',
-  key: 'cost-intelligence',
 };
