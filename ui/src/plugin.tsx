@@ -5,13 +5,6 @@ import { AppContext } from './utils/api';
 import { Destination, otherCluster } from './utils/destination';
 import { ManagedResource, podOwners } from './utils/ownership';
 
-// Argo CD Plugin Interface
-export const plugin = {
-  name: 'cost-intelligence-argocd',
-  version: '1.0.0',
-  description: 'Display cost metrics for Argo CD applications',
-};
-
 // This component renders in the Application details view
 // It receives props from Argo CD's plugin system
 
@@ -68,11 +61,4 @@ export const CostIntelligenceTab: React.FC<ApplicationDetailsTabProps> = ({
   }
 
   return <CostPanel appName={appName} appCtx={appCtx} managedResources={managedResources} />;
-};
-
-// Export default for Argo CD to detect
-export default {
-  component: CostIntelligenceTab,
-  name: 'Cost Intelligence',
-  key: 'cost-intelligence',
 };

@@ -1,5 +1,5 @@
 // How many label keys the chargeback view offers as one-click chips. The input suggests every key.
-export const SUGGESTION_LIMIT = 6;
+const SUGGESTION_LIMIT = 6;
 
 // Offered when the backend cannot say which label keys exist (OpenCost older than 1.120.3, or the
 // request failed).

@@ -15,6 +15,7 @@ Node.js 22 (the version `Dockerfile` builds with).
 cd ui
 npm install
 npm run lint        # ESLint 9 (flat config) + typescript-eslint 8
+npm run knip        # unused files, exports and dependencies
 npm run typecheck   # tsc --noEmit (includes tests)
 npm test            # Vitest + jsdom + Testing Library
 npm run build       # webpack 5 production build -> dist/index.js
@@ -22,7 +23,7 @@ npm run dev         # webpack --watch, development mode
 npm start           # webpack-dev-server on :3000
 ```
 
-A change is done when lint, typecheck, test and build all pass and `find src -name '*.d.ts'` prints nothing.
+A change is done when lint, knip, typecheck, test and build all pass and `find src -name '*.d.ts'` prints nothing.
 
 ## How Argo CD loads it
 

@@ -119,7 +119,7 @@ export interface ChangeDrivers {
 }
 
 export const NOT_TIED_TO_A_POD = 'not-tied-to-a-pod';
-export const MAX_DRIVERS = 5;
+const MAX_DRIVERS = 5;
 // A change is listed when it reaches either threshold: $1 a month, or 2% of the namespace's cost.
 const MIN_DRIVER_AMOUNT = 1;
 const MIN_DRIVER_SHARE = 0.02;

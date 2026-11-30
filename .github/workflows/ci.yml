@@ -93,6 +93,13 @@ jobs:
         run: npm run lint
         working-directory: ui
 
+      # Fails on a file nothing imports, an export nothing outside its file uses (tests count as
+      # users), and a dependency that is unused or missing from package.json. The webpack plugin
+      # finds the entry point in webpack.config.js.
+      - name: Unused code (knip)
+        run: npm run knip
+        working-directory: ui
+
       - name: Type check
         run: npm run typecheck
         working-directory: ui

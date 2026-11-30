@@ -41,7 +41,7 @@ make lint               # every linter: Go, UI, Helm, Prometheus rules, workflow
 
 cd ui
 npm ci
-npm run lint && npm run typecheck && npm test && npm run build
+npm run lint && npm run knip && npm run typecheck && npm test && npm run build
 ```
 
 To run one Go test, use `go test -run TestName ./pkg/server/...`.
