@@ -67,7 +67,7 @@ The images are public on GHCR, so you don't need a pull secret: `ghcr.io/octopus
 
 ### Install OpenCost first
 
-Skip this if OpenCost already runs in the cluster. Cost Intelligence doesn't install OpenCost for you. The steps below follow [OpenCost's install guide](https://www.opencost.io/docs/installation/install) and put OpenCost at `http://opencost.opencost:9003`, the address the chart uses by default, so you don't need to set it.
+Skip this if OpenCost already runs in the cluster. Cost Intelligence doesn't install OpenCost for you. The steps below follow [OpenCost's install guide](https://www.opencost.io/docs/installation/install) and put OpenCost at `http://opencost.opencost:9003`, the address the chart uses by default, so you don't need to set `openCost.baseURL`.
 
 OpenCost reads its data from Prometheus, and that Prometheus must also scrape OpenCost. If it doesn't, applications show $0 next to their namespace's cost.
 
@@ -88,7 +88,7 @@ helm install opencost --repo https://opencost.github.io/opencost-helm-chart open
   --namespace opencost --create-namespace
 ```
 
-**With your own Prometheus.** Add the scrape job from [OpenCost's scrape config](https://raw.githubusercontent.com/opencost/opencost/develop/kubernetes/prometheus/extraScrapeConfigs.yaml) to it. If you run the Prometheus Operator, for example through kube-prometheus-stack, have OpenCost's chart create a ServiceMonitor instead, and give it the label your Prometheus uses to pick ServiceMonitors. Then point OpenCost at your Prometheus Service:
+**With your own Prometheus.** Add the scrape job from [OpenCost's scrape config](https://raw.githubusercontent.com/opencost/opencost/develop/kubernetes/prometheus/extraScrapeConfigs.yaml) to it, then install OpenCost and point it at your Prometheus Service:
 
 ```bash
 helm install opencost --repo https://opencost.github.io/opencost-helm-chart opencost \
@@ -98,9 +98,11 @@ helm install opencost --repo https://opencost.github.io/opencost-helm-chart open
   --set opencost.prometheus.internal.port=<prometheus-port>
 ```
 
-For the ServiceMonitor, also add `--set opencost.metrics.serviceMonitor.enabled=true` and `--set opencost.metrics.serviceMonitor.additionalLabels.<label>=<value>`.
+If you run the Prometheus Operator, for example through kube-prometheus-stack, let OpenCost's chart create a ServiceMonitor instead of adding the scrape job. Add `--set opencost.metrics.serviceMonitor.enabled=true` and `--set opencost.metrics.serviceMonitor.additionalLabels.<label>=<value>` to the command above, with the label your Prometheus uses to pick ServiceMonitors.
 
-OpenCost has its own releases. Upgrade it with OpenCost's chart, and check [Limits and requirements](limits-and-requirements.md#compatibility) for the versions Cost Intelligence supports. For a cluster without internet access, mirror the chart from `oci://ghcr.io/opencost/charts/opencost` and its `ghcr.io/opencost/opencost` and `ghcr.io/opencost/opencost-ui` images.
+OpenCost has its own releases. Upgrade it with OpenCost's chart, and check [Limits and requirements](limits-and-requirements.md#compatibility) for the versions Cost Intelligence supports.
+
+For a cluster without internet access, mirror the chart from `oci://ghcr.io/opencost/charts/opencost` and its `ghcr.io/opencost/opencost` and `ghcr.io/opencost/opencost-ui` images.
 
 ### Try it without OpenCost
 
