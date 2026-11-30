@@ -209,32 +209,31 @@ measured_samples() {
 # backfill or a sync. OpenCost needs five minutes of data for a namespace, so the first tries find none.
 # The database is up once the chart is installed, so checks that keep failing stop the wait at once.
 wait_for_costs() {
-  local deadline=$(($(date +%s) + 20 * 60)) failures=0 count err
-  err=$(mktemp)
+  local deadline=$(($(date +%s) + 20 * 60)) failures=0 count
+  # A global, so on_exit removes it however up ends.
+  ERR_FILE=$(mktemp)
   while :; do
-    if count=$(measured_samples 2>"$err"); then
+    if count=$(measured_samples 2>"$ERR_FILE"); then
       failures=0
       [ "$count" = 3 ] && break
     else
       failures=$((failures + 1))
       if [ "$failures" -ge 6 ]; then
         echo "The database couldn't be read six times in a row. The last error:" >&2
-        cat "$err" >&2
-        rm -f "$err"
+        cat "$ERR_FILE" >&2
         fail "couldn't check for the first costs. Check: kubectl --kubeconfig $KUBECONFIG_FILE get pods -n cost-intelligence"
       fi
     fi
     if [ "$(date +%s)" -ge "$deadline" ]; then
-      rm -f "$err"
       fail "the sample applications had no cost after 20 minutes. Check: kubectl --kubeconfig $KUBECONFIG_FILE logs deployment/cost-intelligence-argocd -n cost-intelligence"
     fi
     sleep 10
   done
-  rm -f "$err"
 }
 
 on_exit() {
   local status=$?
+  rm -f "${ERR_FILE:-}"
   [ "$status" -ne 0 ] || return 0
   # Preflight found no cluster with this name, so one there now is this run's. Without the kubeconfig
   # file, down refuses to delete it, so name the k3d command instead.
