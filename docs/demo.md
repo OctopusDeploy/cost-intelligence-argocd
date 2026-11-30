@@ -48,7 +48,7 @@ The whole run took about eight minutes on a Mac with Apple silicon, with every i
 | Install the chart | 78s |
 | Wait for the first costs | 366s |
 
-Most of it is the wait for the first costs. OpenCost needs five minutes of data for a namespace before it reports a cost, so the service keeps measuring the new applications until it has a cost for each. A slower network makes the image pulls take longer.
+Most of it is the wait for the first costs. OpenCost needs five minutes of data for a namespace before it reports a cost, so the service measures the new applications again after 1, 2, 4 and 8 minutes until each has a cost. A slower network makes the image pulls take longer.
 
 ## What you will see
 
