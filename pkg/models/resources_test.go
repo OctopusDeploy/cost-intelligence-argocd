@@ -255,3 +255,15 @@ func TestOwnsPodAmong_ALabelNeverTakesAPodAPeerOwns(t *testing.T) {
 	assert.True(t, IsWorkloadKind("Deployment"))
 	assert.False(t, IsWorkloadKind("HTTPRoute"))
 }
+
+func TestOwnsPodUnknownPeers_OnlyAControllerOwnsAPod(t *testing.T) {
+	t.Parallel()
+
+	route := ManagedResources{{Kind: "HTTPRoute", Name: "web", Namespace: "shop"}}
+	deployment := ManagedResources{{Kind: "Deployment", Name: "web", Namespace: "shop"}}
+	labels := map[string]string{"app": "web"}
+
+	assert.True(t, deployment.OwnsPodUnknownPeers("shop", "deployment", "web", "web-1"), "its own controller")
+	assert.False(t, route.OwnsPodUnknownPeers("shop", "deployment", "web", "web-1"), "a label could match a pod another application owns")
+	assert.True(t, route.OwnsPodAmong("shop", "deployment", "web", "web-1", labels, nil), "with the peers known to be none, the label matches")
+}

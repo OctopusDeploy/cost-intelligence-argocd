@@ -3,6 +3,7 @@ package hook
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -53,6 +54,13 @@ func newShopOpenCost(t *testing.T, pods ...sharedPod) *httptest.Server {
 type listedApps []exporter.Application
 
 func (a listedApps) List(context.Context) ([]exporter.Application, error) { return a, nil }
+
+// failingApps is an Application list that can't be read.
+type failingApps struct{}
+
+func (failingApps) List(context.Context) ([]exporter.Application, error) {
+	return nil, errors.New("argocd unreachable")
+}
 
 func shopApp(name string, resources ...models.ManagedResource) exporter.Application {
 	return exporter.Application{
@@ -136,4 +144,33 @@ func TestOnApplicationSync_TwoApplicationsNeverClaimTheSamePods(t *testing.T) {
 	sum := saved["routes"].App.TotalMonthlyCost + saved["web"].App.TotalMonthlyCost
 	assert.LessOrEqual(t, sum, saved["web"].TotalMonthlyCost, "the applications never add up to more than the namespace")
 	assert.InDelta(t, 20*30.0, saved["web"].TotalMonthlyCost, 1e-6)
+}
+
+func TestOnApplicationSync_WithoutTheApplicationListNoLabelClaimsAPod(t *testing.T) {
+	route, deployment := routeAndDeployment()
+	srv := newShopOpenCost(t,
+		sharedPod{name: "web-1", kind: "deployment", controller: "web", cost: 2, labels: map[string]string{"app": "web"}},
+		sharedPod{name: "db-0", kind: "statefulset", controller: "chi-db-0", cost: 11, labels: map[string]string{"app": "db"}},
+	)
+	routes := shopApp("routes", route, models.ManagedResource{Kind: "Cluster", Name: "db", Namespace: "shop"})
+	web := shopApp("web", deployment)
+	appCost := func(actual *models.CostActual) float64 {
+		if actual.App == nil {
+			return 0
+		}
+		return actual.App.TotalMonthlyCost
+	}
+
+	saved := map[string]*models.CostActual{}
+	store := &mockStorage{saveActualFn: func(_ context.Context, actual *models.CostActual) error {
+		saved[actual.ApplicationName] = actual
+		return nil
+	}}
+	hook := newTestHook(t, srv, store).WithApplications(failingApps{})
+	syncApp(t, hook, routes)
+	syncApp(t, hook, web)
+
+	assert.InDelta(t, 0.0, appCost(saved["routes"]), 1e-6, "the route's labels match both pods, but another application may own them: they stay in the namespace")
+	assert.InDelta(t, 2*30.0, appCost(saved["web"]), 1e-6, "the Deployment's own pod is still its")
+	assert.InDelta(t, 13*30.0, saved["web"].TotalMonthlyCost, 1e-6)
 }

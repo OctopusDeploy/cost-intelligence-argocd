@@ -398,6 +398,13 @@ func (rs ManagedResources) OwnsPodAmong(namespace, controllerKind, controller, p
 	return !taken
 }
 
+// OwnsPodUnknownPeers is OwnsPodAmong when the other applications of the namespace can't be listed: a pod
+// is owned only by its controller or its name, as a label match could be a pod another application owns.
+func (rs ManagedResources) OwnsPodUnknownPeers(namespace, controllerKind, controller, pod string) bool {
+	_, ok := rs.OwnerOf(namespace, controllerKind, controller, pod)
+	return ok
+}
+
 // OwnerOfLabeled is OwnerOf, then, for a pod no resource owns by its controller or its name, by its
 // labels: an operator creates the StatefulSet or Deployment of a custom resource itself, so Argo CD
 // lists only the resource while the pod's controller is one it generated (chi-<chi>-<cluster>-0-0).

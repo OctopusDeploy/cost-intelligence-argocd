@@ -373,26 +373,29 @@ func (h *SyncHook) measureActualCosts(ctx context.Context, notification *models.
 		owners = models.ManagedResources(notification.Resources).Measured()
 	}
 	app := models.AppRef{Namespace: notification.ApplicationNamespace, Name: notification.ApplicationName}
-	sole, peers := h.neighbours(ctx, app, cluster, notification.Namespace)
+	sole, peers, known := h.neighbours(ctx, app, cluster, notification.Namespace)
 	measured.SoleApplication(sole)
 	measured.Peers(peers)
+	measured.PeersUnknown(!known)
 	return measured.Record(app, owners, notification.SyncTimestamp, models.MeasuredOnSync), nil
 }
 
 // neighbours says whether app is the only Application deploying to the namespace it was notified for,
-// and what the others' resources are. An Application list that can't be read is no one and none: the
-// volumes and the pods no controller owns stay in the namespace.
-func (h *SyncHook) neighbours(ctx context.Context, app models.AppRef, cluster, namespace string) (bool, models.ManagedResources) {
+// and what the others' resources are. When the Application list can't be read the neighbours are
+// unknown (known is false): the volumes and the pods no controller owns stay in the namespace, and no
+// owner label claims a pod, as another application may own it. Without a lister, which can never tell,
+// labels do claim.
+func (h *SyncHook) neighbours(ctx context.Context, app models.AppRef, cluster, namespace string) (sole bool, peers models.ManagedResources, known bool) {
 	if h.applications == nil {
-		return false, nil
+		return false, nil, true
 	}
 	apps, err := h.applications.List(ctx)
 	if err != nil {
 		h.logger.Printf("Warning: listing Applications for %s: %v\n", namespace, err)
-		return false, nil
+		return false, nil, false
 	}
-	sole, ok := exporter.SoleApplication(apps, h.scope, cluster, namespace)
-	return ok && sole == app, exporter.PeerWorkloads(apps, h.scope, cluster, namespace, app)
+	only, ok := exporter.SoleApplication(apps, h.scope, cluster, namespace)
+	return ok && only == app, exporter.PeerWorkloads(apps, h.scope, cluster, namespace, app), true
 }
 
 // Namespace is a deployment namespace as OpenCost measured it over the last 24 hours, from which each
@@ -491,6 +494,14 @@ func MeasureNamespace(ctx context.Context, client *opencost.Client, namespace st
 func (n *Namespace) Peers(peers models.ManagedResources) {
 	if n.pods != nil {
 		n.pods.Peers(peers)
+	}
+}
+
+// PeersUnknown tells the measurement that the other applications deploying to the namespace couldn't
+// be listed, so that no owner label gives it a pod. Call it before Record.
+func (n *Namespace) PeersUnknown(unknown bool) {
+	if n.pods != nil {
+		n.pods.PeersUnknown(unknown)
 	}
 }
 

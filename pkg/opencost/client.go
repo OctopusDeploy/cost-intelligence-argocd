@@ -742,11 +742,18 @@ type PodAllocations struct {
 	// peers are the pod-owning resources of the other applications deploying to the namespace, which
 	// keep a pod from being claimed by an owner label as well (models.ManagedResources.OwnsPodAmong).
 	peers models.ManagedResources
+	// peersUnknown is set when the other applications of the namespace couldn't be listed: an owner label
+	// then claims no pod, as one of them may own it.
+	peersUnknown bool
 }
 
 // Peers sets the resources of the other applications deploying to the namespace. It is set before
 // each application is measured, as it differs from one application to the next.
 func (p *PodAllocations) Peers(peers models.ManagedResources) { p.peers = peers }
+
+// PeersUnknown tells the measurement that the other applications of the namespace couldn't be listed,
+// so that no owner label claims a pod (models.ManagedResources.OwnsPodUnknownPeers).
+func (p *PodAllocations) PeersUnknown(unknown bool) { p.peersUnknown = unknown }
 
 // SoleApplication tells the measurement whether one application is the only one deploying to the
 // namespace, so that it owns the volumes no pod mounts. Call it before measuring an application.
@@ -1087,7 +1094,7 @@ func (p *PodAllocations) HourlyCostOf(resources models.ManagedResources) HourlyC
 // that deploys it. A claim is matched by its name and, when the provider reports it, its namespace, and
 // only when no other claim in the cluster has that name: a name that repeats could be any of them.
 func (p *PodAllocations) owned(resources models.ManagedResources) AllocationResponse {
-	owned := ownedAllocations(p.resp, p.namespace, resources.PodOwners(), p.peers, p.soleApplication)
+	owned := ownedAllocations(p.resp, p.namespace, resources.PodOwners(), p.peers, p.peersUnknown, p.soleApplication)
 	claims := resources.Claims(p.namespace)
 	var cost float64
 	if !p.soleApplication {
@@ -1132,11 +1139,21 @@ func (p *PodAllocations) owned(resources models.ManagedResources) AllocationResp
 	return owned
 }
 
+// ownsPod is whether the resources own the pod of an allocation, by its controller or by a label no peer
+// claims, or, with peersUnknown, by its controller alone.
+func ownsPod(resources, peers models.ManagedResources, peersUnknown bool, namespace string, props AllocationProperties, pod string) bool {
+	if peersUnknown {
+		return resources.OwnsPodUnknownPeers(namespace, props.ControllerKind, props.Controller, pod)
+	}
+	return resources.OwnsPodAmong(namespace, props.ControllerKind, props.Controller, pod, props.Labels, peers)
+}
+
 // ownedAllocations keeps the pod allocations the resources own, by their controllers and by the owner
-// labels of their pods (unless a peer, another application of the namespace, owns them too), dropping
+// labels of their pods (unless a peer, another application of the namespace, owns them too, or, with
+// peersUnknown, whatever the other applications own), dropping
 // OpenCost's virtual entries. The namespace's only application (sole) also owns its pods without a
 // controller that carry an unowned pod label: with several applications each would claim them.
-func ownedAllocations(resp AllocationResponse, namespace string, resources, peers models.ManagedResources, sole bool) AllocationResponse {
+func ownedAllocations(resp AllocationResponse, namespace string, resources, peers models.ManagedResources, peersUnknown, sole bool) AllocationResponse {
 	owned := AllocationResponse{Code: resp.Code, Data: make([]map[string]AllocationData, 0, len(resp.Data)), windowStart: resp.windowStart, windowEnd: resp.windowEnd}
 	for _, allocations := range resp.Data {
 		kept := make(map[string]AllocationData)
@@ -1152,7 +1169,7 @@ func ownedAllocations(resp AllocationResponse, namespace string, resources, peer
 			if ns == "" {
 				ns = namespace
 			}
-			if resources.OwnsPodAmong(ns, alloc.Properties.ControllerKind, alloc.Properties.Controller, pod, alloc.Properties.Labels, peers) ||
+			if ownsPod(resources, peers, peersUnknown, ns, alloc.Properties, pod) ||
 				sole && resources.OwnsUnownedPod(ns, alloc.Properties.ControllerKind, alloc.Properties.Controller, alloc.Properties.Labels) {
 				kept[key] = alloc
 			}
