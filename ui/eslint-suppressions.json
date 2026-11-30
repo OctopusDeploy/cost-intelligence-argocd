@@ -94,6 +94,11 @@
       "count": 1
     }
   },
+  "src/utils/ownership.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
   "src/utils/ranges.ts": {
     "max-params": {
       "count": 1
