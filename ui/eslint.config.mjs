@@ -19,6 +19,23 @@ const NEWER_THAN_REACT_16 = [
   'startTransition',
 ];
 
+// Size and complexity limits for app code. Code that was already over them when they came in is listed
+// in eslint-suppressions.json: a new violation fails lint, and so does an entry that no longer matches,
+// so the list only shrinks. The entries are counts per rule, not sizes: a file or function already on the
+// list can still grow, so split it rather than add to it. After splitting, run
+// `npm run lint -- --prune-suppressions`.
+const sizeLimits = {
+  files: ['src/**/*.{ts,tsx}'],
+  ignores: ['src/**/*.test.{ts,tsx}', 'src/test/**'],
+  rules: {
+    'max-lines': ['error', { max: 400, skipBlankLines: true, skipComments: true }],
+    'max-lines-per-function': ['error', { max: 80, skipBlankLines: true, skipComments: true }],
+    complexity: ['error', 15],
+    'max-depth': ['error', 4],
+    'max-params': ['error', 4],
+  },
+};
+
 export default defineConfig([
   globalIgnores(['dist/**', 'node_modules/**', '**/*.d.ts']),
   {
@@ -78,4 +95,5 @@ export default defineConfig([
     // Tests are not bundled and run on the React installed for development.
     rules: { 'no-restricted-imports': 'off', 'no-restricted-properties': 'off' },
   },
+  sizeLimits,
 ]);
