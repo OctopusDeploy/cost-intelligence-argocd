@@ -11,7 +11,7 @@ Cost Intelligence for Argo CD shows what each Argo CD application actually costs
 
 ## Quick start
 
-Requires Argo CD 3.4, 3.5 or 3.6 on a Kubernetes version it supports, OpenCost 1.121.1+ and Helm 3.8+ ([Limits and requirements](docs/limits-and-requirements.md)).
+Requires Argo CD 3.4, 3.5 or 3.6 on a Kubernetes version it supports, OpenCost 1.121.1+ and Helm 3.8+ ([Limits and requirements](docs/limits-and-requirements.md)). If you don't have OpenCost yet, start with [Install OpenCost first](docs/installation.md#install-opencost-first).
 
 <!-- The release workflow fails a release tag that doesn't match the --version below. -->
 ```bash
