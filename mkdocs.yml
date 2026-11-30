@@ -43,6 +43,7 @@ nav:
 - Using it:
   - How costs are measured: how-costs-are-measured.md
   - Limits and requirements: limits-and-requirements.md
+  - Try it on a laptop: demo.md
   - Installation: installation.md
   - Install when Git manages Argo CD: gitops-install.md
   - Configuration: configuration.md

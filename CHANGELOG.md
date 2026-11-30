@@ -4,6 +4,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- A laptop demo: `scripts/demo.sh up` (or `make demo`) creates a local k3d cluster with Argo CD, a mock OpenCost, the published chart and three sample applications, and `scripts/demo.sh down` removes it. Every cost in it is made up. See [Try it on a laptop](docs/demo.md).
+
 ### Fixed
 
 - The namespace page now counts the pods of an application's CronJob runs and Argo Rollouts under the application, the same way the application's own cost is measured, instead of listing them as not managed by an Argo CD app.
