@@ -41,11 +41,11 @@ export function spanDays({ from, to }: DayRange): number {
 }
 
 // monthStart and monthEnd bound the calendar month a day falls in.
-export function monthStart(date: string): string {
+function monthStart(date: string): string {
   return `${date.slice(0, 7)}-01`;
 }
 
-export function monthEnd(date: string): string {
+function monthEnd(date: string): string {
   const d = new Date(parse(date));
   return format(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0));
 }
