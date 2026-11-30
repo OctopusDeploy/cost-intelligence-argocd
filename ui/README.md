@@ -14,7 +14,7 @@ Node.js 22 (the version `Dockerfile` builds with).
 ```bash
 cd ui
 npm install
-npm run lint        # ESLint 8 + @typescript-eslint 6
+npm run lint        # ESLint 9 (flat config) + typescript-eslint 8
 npm run typecheck   # tsc --noEmit (includes tests)
 npm test            # Vitest + jsdom + Testing Library
 npm run build       # webpack 5 production build -> dist/index.js
@@ -60,7 +60,7 @@ ui/src/
 └── test/            # shared test setup and fixtures
 ```
 
-Tests sit next to the code as `*.test.ts(x)`. Build configuration: `webpack.config.js`, `tsconfig.json`, `.eslintrc.cjs`, `vitest.config.ts`.
+Tests sit next to the code as `*.test.ts(x)`. Build configuration: `webpack.config.js`, `tsconfig.json`, `eslint.config.mjs`, `vitest.config.ts`.
 
 ## Conventions
 
