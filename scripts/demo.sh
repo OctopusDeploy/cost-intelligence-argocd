@@ -177,28 +177,71 @@ install_chart() {
   kc rollout status deployment/argocd-server -n argocd --timeout=5m
 }
 
+# with_timeout runs a command and kills it after the given seconds, as timeout(1) would; not every
+# macOS has timeout. The watcher's output goes nowhere, so a $(...) around this doesn't wait for it.
+with_timeout() {
+  local secs=$1 pid watcher status
+  shift
+  "$@" &
+  pid=$!
+  (sleep "$secs" && kill "$pid") >/dev/null 2>&1 &
+  watcher=$!
+  status=0
+  wait "$pid" 2>/dev/null || status=$?
+  kill "$watcher" 2>/dev/null || true
+  wait "$watcher" 2>/dev/null || true
+  # 143 is 128 + SIGTERM: the watcher killed it.
+  [ "$status" -ne 143 ] || echo "$1 didn't answer within ${secs}s" >&2
+  return "$status"
+}
+
+# measured_samples prints how many sample applications have a cost. It fails, with the error on
+# stderr, when the database can't be read.
 measured_samples() {
+  # kubectl, not kc: a function would run in a subshell, and killing that leaves kubectl running.
   # shellcheck disable=SC2016 # expanded by the container's shell
-  kc exec -i postgres-0 -n cost-intelligence -- \
-    sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA' 2>/dev/null <<'SQL' || echo 0
-SELECT count(DISTINCT application_name) FROM cost_actuals WHERE application_name LIKE 'demo-%';
-SQL
+  with_timeout 30 kubectl --kubeconfig "$KUBECONFIG_FILE" exec postgres-0 -n cost-intelligence -- \
+    sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -c "$1"' sh \
+    "SELECT count(DISTINCT application_name) FROM cost_actuals WHERE application_name LIKE 'demo-%';"
 }
 
 # wait_for_costs waits until all three sample applications have a cost, from the backend's startup
 # backfill or a sync. OpenCost needs five minutes of data for a namespace, so the first tries find none.
+# The database is up once the chart is installed, so checks that keep failing stop the wait at once.
 wait_for_costs() {
-  local deadline=$(($(date +%s) + 20 * 60))
-  until [ "$(measured_samples)" = 3 ]; do
-    [ "$(date +%s)" -lt "$deadline" ] || fail "the sample applications had no cost after 20 minutes. Check: kubectl --kubeconfig $KUBECONFIG_FILE logs deployment/cost-intelligence-argocd -n cost-intelligence"
+  local deadline=$(($(date +%s) + 20 * 60)) failures=0 count err
+  err=$(mktemp)
+  while :; do
+    if count=$(measured_samples 2>"$err"); then
+      failures=0
+      [ "$count" = 3 ] && break
+    else
+      failures=$((failures + 1))
+      if [ "$failures" -ge 6 ]; then
+        echo "The database couldn't be read six times in a row. The last error:" >&2
+        cat "$err" >&2
+        rm -f "$err"
+        fail "couldn't check for the first costs. Check: kubectl --kubeconfig $KUBECONFIG_FILE get pods -n cost-intelligence"
+      fi
+    fi
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      rm -f "$err"
+      fail "the sample applications had no cost after 20 minutes. Check: kubectl --kubeconfig $KUBECONFIG_FILE logs deployment/cost-intelligence-argocd -n cost-intelligence"
+    fi
     sleep 10
   done
+  rm -f "$err"
 }
 
 on_exit() {
   local status=$?
-  if [ "$status" -ne 0 ]; then
+  [ "$status" -ne 0 ] || return 0
+  # Preflight found no cluster with this name, so one there now is this run's. Without the kubeconfig
+  # file, down refuses to delete it, so name the k3d command instead.
+  if [ -f "$KUBECONFIG_FILE" ]; then
     echo "The demo didn't finish. Remove what it created with: $0 down" >&2
+  elif cluster_exists; then
+    echo "The demo didn't finish. Remove the cluster it created with: k3d cluster delete $CLUSTER" >&2
   fi
 }
 
