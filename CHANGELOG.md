@@ -6,6 +6,11 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
+- Steps to install OpenCost on a cluster that doesn't have it, with or without Prometheus, at the address the chart expects. See [Install OpenCost first](docs/installation.md#install-opencost-first).
+
+### Added
+
+- Steps to install OpenCost on a cluster that doesn't have it, with or without Prometheus, at the address the chart expects. See [Install OpenCost first](docs/installation.md#install-opencost-first).
 - Pods of operator-generated workloads are attributed to the custom resource Argo CD lists, by the pod's labels: a list of built-in owner labels (ClickHouse, CloudNativePG, Strimzi, Elastic, OpenTelemetry operator, the `app`/`app.kubernetes.io/*`/`release` labels) and `OWNER_LABELS` (Helm `costIntelligence.ownerLabels`) for others. Pods of any resource kind are matched, not an allowlist; `NON_OWNER_KINDS` (`costIntelligence.nonOwnerKinds`) names kinds that never own pods.
 - Pods with no controller (bare pods, such as GitLab Runner's CI job pods or Airflow's executor pods) are charged to the only Application deployed in their namespace when they carry one of `UNOWNED_POD_LABELS` (`costIntelligence.unownedPodLabels`). Off by default. With several Applications in the namespace they stay in the namespace's cost. Each pod is counted once.
 - Two Applications in one namespace never claim the same pod: a pod an owner label would give to an Application is left alone when another Application of the namespace owns it, by its controller or by a label too. A pod that only labels match, for several Applications, stays in the namespace. When the Application list can't be read, no owner label claims a pod until the next measurement, as one of the other Applications may own it.
