@@ -100,6 +100,11 @@ jobs:
         run: npm run knip
         working-directory: ui
 
+      # Fails on copy-pasted code that is not in .jscpd-baseline.json, and on a listed clone that is gone.
+      - name: Duplicates
+        run: npm run duplicates
+        working-directory: ui
+
       - name: Type check
         run: npm run typecheck
         working-directory: ui
