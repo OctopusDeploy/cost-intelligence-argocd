@@ -6,7 +6,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
-- Steps to install OpenCost on a cluster that has none, with or without a Prometheus already in it, so that the chart finds it at its default URL. See [Install OpenCost first](docs/installation.md#install-opencost-first).
+- Steps to install OpenCost on a cluster that doesn't have it, with or without Prometheus, at the address the chart uses by default. See [Install OpenCost first](docs/installation.md#install-opencost-first).
 
 ### Fixed
 
