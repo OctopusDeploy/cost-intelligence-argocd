@@ -7,6 +7,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 ### Added
 
 - A laptop demo: `scripts/demo.sh up` (or `make demo`) creates a local k3d cluster with Argo CD, a mock OpenCost, the published chart and three sample applications, and `scripts/demo.sh down` removes it. Every cost in it is made up. See [Try it on a laptop](docs/demo.md).
+- Steps to install OpenCost on a cluster that doesn't have it, with or without Prometheus, at the address the chart expects. See [Install OpenCost first](docs/installation.md#install-opencost-first).
 
 ### Fixed
 
