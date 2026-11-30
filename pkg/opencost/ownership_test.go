@@ -108,3 +108,28 @@ func TestForApplication_ApplicationsSharingANamespaceNeverClaimTheSamePods(t *te
 	measured := pods.ForApplication(routes)
 	assert.InDelta(t, 11.0*30, measured.TotalMonthlyCost, 1e-9, "the application's measurement follows the same rule")
 }
+
+func TestForApplication_WithoutKnowingTheNeighboursNoLabelClaimsAPod(t *testing.T) {
+	start := time.Date(2026, 10, 4, 0, 0, 0, 0, time.UTC)
+	alloc := func(pod, kind, controller string, cost float64) AllocationData {
+		return AllocationData{
+			Start: start, End: start.Add(24 * time.Hour), Minutes: 24 * 60, CPUCost: cost, TotalCost: cost,
+			Properties: AllocationProperties{Namespace: "shop", Pod: pod, ControllerKind: kind, Controller: controller, Labels: map[string]string{"app": "web"}},
+		}
+	}
+	pods := &PodAllocations{
+		start: start, end: start.Add(24 * time.Hour),
+		resp: AllocationResponse{Data: []map[string]AllocationData{{
+			"web": alloc("web-1", "deployment", "web", 2),
+			"gen": alloc("gen-0", "statefulset", "chi-gen-0", 7),
+		}}},
+	}
+	route := models.ManagedResources{{Kind: "HTTPRoute", Name: "web", Namespace: "shop"}}
+	deployment := models.ManagedResources{{Kind: "Deployment", Name: "web", Namespace: "shop"}}
+	cost := func(own models.ManagedResources) float64 { return pods.HourlyCostOf(own).CPU * 24 }
+
+	assert.InDelta(t, 9.0, cost(route), 1e-9, "the neighbours known to be none: the label claims both pods")
+	pods.PeersUnknown(true)
+	assert.InDelta(t, 0.0, cost(route), 1e-9, "unknown neighbours: no label claims a pod, they stay in the namespace")
+	assert.InDelta(t, 2.0, cost(deployment), 1e-9, "a pod its own controller owns is still its")
+}

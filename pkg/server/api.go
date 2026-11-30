@@ -723,7 +723,7 @@ func (s *CostAPIServer) handleGetOrphanedPods(w http.ResponseWriter, r *http.Req
 		render.JSON(w, r, map[string]string{"error": "invalid namespace: " + ns})
 		return
 	}
-	s.writeOrphanedPods(w, r, ns, nil, false)
+	s.writeOrphanedPods(w, r, ns, nil, nil, false, false)
 }
 
 // GET /api/cost-analysis/{appName}/rightsizing
@@ -774,30 +774,31 @@ func (s *CostAPIServer) handleGetAppOrphanedPods(w http.ResponseWriter, r *http.
 	if !ok {
 		return
 	}
-	sole, peers := s.neighbours(r.Context(), app, ns)
-	s.writeOrphanedPods(w, r, ns, resources, peers, sole)
+	sole, peers, known := s.neighbours(r.Context(), app, ns)
+	s.writeOrphanedPods(w, r, ns, resources, peers, sole, !known)
 }
 
 // neighbours reports whether app is the only Application deploying to namespace on this cluster, and so
 // owns the pods no application's controllers claim, and returns the resources of the others, which an
-// owner label must not take pods from. An Application list that can't be read, or none configured,
-// is no one and none.
-func (s *CostAPIServer) neighbours(ctx context.Context, app models.AppRef, namespace string) (bool, models.ManagedResources) {
+// owner label must not take pods from. When the Application list can't be read the neighbours are
+// unknown (known is false) and no owner label claims a pod; without a lister, which can never tell,
+// labels do claim.
+func (s *CostAPIServer) neighbours(ctx context.Context, app models.AppRef, namespace string) (sole bool, peers models.ManagedResources, known bool) {
 	if s.applications == nil {
-		return false, nil
+		return false, nil, true
 	}
 	apps, err := s.applications.List(ctx)
 	if err != nil {
 		s.logger.Printf("Warning: listing Applications for %s: %v\n", namespace, err)
-		return false, nil
+		return false, nil, false
 	}
-	sole, ok := exporter.SoleApplication(apps, namespace)
-	return ok && sole == app, exporter.PeerWorkloads(apps, namespace, app)
+	only, ok := exporter.SoleApplication(apps, namespace)
+	return ok && only == app, exporter.PeerWorkloads(apps, namespace, app), true
 }
 
 // writeOrphanedPods writes a namespace's orphaned pods, only those the resources own (by controller or
 // owner label, and with sole the unowned pods too) unless they are nil.
-func (s *CostAPIServer) writeOrphanedPods(w http.ResponseWriter, r *http.Request, ns string, resources, peers models.ManagedResources, sole bool) {
+func (s *CostAPIServer) writeOrphanedPods(w http.ResponseWriter, r *http.Request, ns string, resources, peers models.ManagedResources, sole, peersUnknown bool) {
 	all, err := s.opencostCli.GetOrphanedPods(r.Context(), ns)
 	if err != nil {
 		s.logger.Printf("Error retrieving orphaned pods for namespace %s: %v\n", ns, err)
@@ -809,8 +810,11 @@ func (s *CostAPIServer) writeOrphanedPods(w http.ResponseWriter, r *http.Request
 	if resources != nil {
 		pods = []models.OrphanedPod{}
 		for _, p := range all {
-			if resources.OwnsPodAmong(p.Namespace, p.ControllerKind, p.Controller, p.Name, p.Labels, peers) ||
-				sole && resources.OwnsUnownedPod(p.Namespace, p.ControllerKind, p.Controller, p.Labels) {
+			owned := resources.OwnsPodAmong(p.Namespace, p.ControllerKind, p.Controller, p.Name, p.Labels, peers)
+			if peersUnknown {
+				owned = resources.OwnsPodUnknownPeers(p.Namespace, p.ControllerKind, p.Controller, p.Name)
+			}
+			if owned || sole && resources.OwnsUnownedPod(p.Namespace, p.ControllerKind, p.Controller, p.Labels) {
 				pods = append(pods, p)
 			}
 		}
