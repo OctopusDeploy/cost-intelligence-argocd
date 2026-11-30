@@ -29,6 +29,7 @@ KUBECONFIG_FILE=${DEMO_KUBECONFIG:-$HOME/.kube/$CLUSTER.yaml}
 CHART=oci://ghcr.io/octopusdeploy/charts/cost-intelligence-argocd
 MOCK_URL=https://raw.githubusercontent.com/OctopusDeploy/cost-intelligence-argocd/v$CHART_VERSION/deploy/mock-opencost.yaml
 ARGOCD_URL=https://raw.githubusercontent.com/argoproj/argo-cd/$ARGOCD_VERSION/manifests/install.yaml
+# Goes into a JSON patch as it is, so keep it free of double quotes, backslashes and newlines.
 BANNER="Demo: every cost here is made up by a mock OpenCost. Install a real OpenCost before you rely on the figures."
 
 STARTED=$(date +%s)
@@ -170,6 +171,10 @@ install_chart() {
     --set namespace.create=false \
     --set postgres.auth.password="$password" \
     --wait --timeout 10m >/dev/null
+  # The chart's hook restarts argocd-server, but doesn't fail when it can't. Plain HTTP needs the
+  # restart, so do it here too and wait for it.
+  kc rollout restart deployment/argocd-server -n argocd >/dev/null
+  kc rollout status deployment/argocd-server -n argocd --timeout=5m
 }
 
 measured_samples() {
@@ -190,8 +195,17 @@ wait_for_costs() {
   done
 }
 
+on_exit() {
+  local status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "The demo didn't finish. Remove what it created with: $0 down" >&2
+  fi
+}
+
 up() {
   preflight
+  # From here on a failure leaves a half-built cluster, which blocks the next up.
+  trap on_exit EXIT
   step "Creating the k3d cluster $CLUSTER"
   create_cluster
   step "Installing Argo CD $ARGOCD_VERSION and the mock OpenCost"
@@ -226,19 +240,20 @@ EOF
 }
 
 down() {
+  # Only a cluster up created: its kubeconfig file names that cluster and nothing else. This keeps
+  # a DEMO_CLUSTER left in the shell from deleting a cluster of the same name that isn't the demo.
+  if [ ! -f "$KUBECONFIG_FILE" ]; then
+    fail "$KUBECONFIG_FILE doesn't exist, so $CLUSTER isn't known as the demo cluster. If it is, delete it with 'k3d cluster delete $CLUSTER'."
+  fi
+  if [ "$(kubectl config get-contexts --kubeconfig "$KUBECONFIG_FILE" -o name 2>/dev/null)" != "k3d-$CLUSTER" ]; then
+    fail "$KUBECONFIG_FILE names other clusters than k3d-$CLUSTER, so nothing was deleted."
+  fi
   if cluster_exists; then
     k3d cluster delete "$CLUSTER"
   else
     echo "No k3d cluster called $CLUSTER."
   fi
-  # Only the file up wrote: it names the demo cluster and nothing else.
-  if [ -f "$KUBECONFIG_FILE" ]; then
-    if [ "$(kubectl config get-contexts --kubeconfig "$KUBECONFIG_FILE" -o name 2>/dev/null)" = "k3d-$CLUSTER" ]; then
-      rm -f "$KUBECONFIG_FILE"
-    else
-      echo "Kept $KUBECONFIG_FILE: it holds more than the demo cluster."
-    fi
-  fi
+  rm -f "$KUBECONFIG_FILE"
 }
 
 case "${1:-}" in

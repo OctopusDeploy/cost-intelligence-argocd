@@ -89,4 +89,4 @@ To look inside the cluster, pass the kubeconfig: `kubectl --kubeconfig ~/.kube/c
 scripts/demo.sh down
 ```
 
-`make demo-down` does the same. It deletes the k3d cluster and its kubeconfig file, and keeps that file if it names any other cluster. Nothing else on your machine changes.
+`make demo-down` does the same. It deletes the k3d cluster and its kubeconfig file. If that file is missing or names any other cluster, it deletes nothing, so a cluster with the same name that isn't the demo stays. Nothing else on your machine changes.
