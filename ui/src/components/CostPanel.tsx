@@ -23,6 +23,7 @@ export interface CostPanelProps {
   appName: string;
   appCtx?: AppContext;
   managedResources?: ManagedResource[];
+  budgetAnnotation?: string;
 }
 
 type TabId = 'actual' | 'resources' | 'trends';
@@ -37,7 +38,7 @@ const TAB_IDS = TABS.map(tab => tab.id);
 
 const ID_PREFIX = 'cost-intel';
 
-export const CostPanel: React.FC<CostPanelProps> = ({ appName, appCtx, managedResources }) => {
+export const CostPanel: React.FC<CostPanelProps> = ({ appName, appCtx, managedResources, budgetAnnotation }) => {
   // The open tab lives in the URL, so a link to this view opens on the same tab.
   const [activeTab, setActiveTab] = useUrlState<TabId>('costTab', 'actual', TAB_IDS);
   const { loading, error, data, trend, dailyCosts, refetch } = useCostData(appName, appCtx);
@@ -80,6 +81,7 @@ export const CostPanel: React.FC<CostPanelProps> = ({ appName, appCtx, managedRe
             onShowResources={showResources}
             managedResources={managedResources}
             rightsizing={rightsizing}
+            budgetAnnotation={budgetAnnotation}
           />
         )}
         {activeTab === 'resources' && (
