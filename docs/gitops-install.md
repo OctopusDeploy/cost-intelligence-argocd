@@ -1,14 +1,14 @@
 # Install when Git manages Argo CD
 
-This guide is for you if Argo CD itself is installed and configured from Git, for example with Argo CD managing its own Helm release or a Kustomize overlay. In that case the chart's install hook is the wrong tool. It changes Argo CD's ConfigMaps and the `argocd-server` Deployment with `kubectl patch`, and those changes live only in the cluster. They are lost when your Git sets the same key, and they don't come back when you rebuild Argo CD from Git. So you turn the hook off and put the same settings in your own Argo CD configuration.
+This guide is for you if Argo CD itself is installed and configured from Git, for example with Argo CD managing its own Helm release or a Kustomize overlay. In that case the chart's install hook is the wrong tool. It changes Argo CD's ConfigMaps and the `argocd-server` Deployment with `kubectl patch`, and those changes live only in the cluster. They are lost when your Git sets the same key, and they do not come back when you rebuild Argo CD from Git. So you turn the hook off and put the same settings in your own Argo CD configuration.
 
 You need the [prerequisites in Installation](installation.md#prerequisites) first: Argo CD 3.4, 3.5 or 3.6 with Argo CD Notifications, and OpenCost.
 
-## What you'll add
+## What you will add
 
-These are all the changes the hook makes to Argo CD. You'll add each of them to your Argo CD configuration.
+These are all the changes the hook makes to Argo CD. You will add each of them to your Argo CD configuration.
 
-| Object in the `argocd` namespace | Key or field | Why it's needed |
+| Object in the `argocd` namespace | Key or field | Why it is needed |
 |---|---|---|
 | `argocd-server` Deployment | an init container and a volume at `/tmp/extensions` | Puts the plugin's JavaScript where `argocd-server` loads UI extensions from |
 | `argocd-cm` ConfigMap | `extension.config` | Tells Argo CD where to send the plugin's API calls |
@@ -30,11 +30,11 @@ The examples below use these names. Change them everywhere if yours are differen
 | `cost-intelligence-argocd` | The name of the Cost Intelligence Application. The chart names its Services after it, so it appears in the URLs below |
 | `<chart-version>` | The Cost Intelligence chart version you install |
 
-If you rename the Application to a name that doesn't contain `cost-intelligence-argocd`, the backend Service becomes `<name>-cost-intelligence-argocd` and the UI Service `<name>-cost-intelligence-argocd-ui`. A name that contains it is used as it is. Run `kubectl get svc -n cost-intelligence` after the first sync to see the real names.
+If you rename the Application to a name that does not contain `cost-intelligence-argocd`, the backend Service becomes `<name>-cost-intelligence-argocd` and the UI Service `<name>-cost-intelligence-argocd-ui`. A name that contains it is used as it is. Run `kubectl get svc -n cost-intelligence` after the first sync to see the real names.
 
 ## Step 1: Create the namespace and the secrets
 
-Cost Intelligence needs a webhook token and a database password that stay the same every time Argo CD renders the chart. The chart can't generate them when Argo CD renders it, so you create them once.
+Cost Intelligence needs a webhook token and a database password that stay the same every time Argo CD renders the chart. The chart cannot generate them when Argo CD renders it, so you create them once.
 
 Create the namespace and a token:
 
@@ -54,9 +54,9 @@ kubectl create secret generic cost-intel-postgres -n cost-intelligence \
   --from-literal=password="$(openssl rand -hex 24)"
 ```
 
-The notifications side depends on how you install Argo CD, so it's in [Step 3](#step-3-change-argo-cd).
+The notifications side depends on how you install Argo CD, so it is in [Step 3](#step-3-change-argo-cd).
 
-> **Warning:** Don't commit these values to Git in plain text. If your Secrets live in Git, create them with the tool you already use, such as Sealed Secrets or External Secrets, using the same names and keys.
+> **Warning:** Do not commit these values to Git in plain text. If your Secrets live in Git, create them with the tool you already use, such as Sealed Secrets or External Secrets, using the same names and keys.
 
 ## Step 2: Add the Cost Intelligence Application
 
@@ -94,9 +94,9 @@ spec:
     automated: {}
 ```
 
-Set `openCost.baseURL` if OpenCost isn't at `http://opencost.opencost:9003`, and `argoCd.namespace` if Argo CD isn't in `argocd`. The chart's NetworkPolicy uses that namespace to let `argocd-server` and the notifications controller in. Other settings are in [Configuration](configuration.md).
+Set `openCost.baseURL` if OpenCost is not at `http://opencost.opencost:9003`, and `argoCd.namespace` if Argo CD is not in `argocd`. The chart's NetworkPolicy uses that namespace to let `argocd-server` and the notifications controller in. Other settings are in [Configuration](configuration.md).
 
-If Prometheus doesn't run in the `monitoring` namespace, set `metrics.allowedFrom`, or its scrapes time out; see [Security](metrics.md#security) in Prometheus metrics.
+If Prometheus does not run in the `monitoring` namespace, set `metrics.allowedFrom`, or its scrapes time out; see [Security](metrics.md#security) in Prometheus metrics.
 
 The chart creates a ClusterRole, so the project must allow cluster-scoped resources. The `default` project does.
 
@@ -219,7 +219,7 @@ A few things to check in your existing values:
 - The template above uses `{{ }}` on purpose. Argo CD Notifications fills them in when it sends the webhook, and the Argo CD chart passes these values through unchanged. If your own tooling runs the values file through a template engine first, escape them for that tool.
 - `server.extensions` in the same chart runs the [Argo CD extension installer](#use-the-argo-cd-extension-installer-instead) instead of the init container above. Use one or the other.
 
-The token goes into `argocd-notifications-secret`. The chart creates that Secret and fills it from `notifications.secret.items`. If you install the Argo CD chart with Helm, you can put the token there in a values file you don't commit:
+The token goes into `argocd-notifications-secret`. The chart creates that Secret and fills it from `notifications.secret.items`. If you install the Argo CD chart with Helm, you can put the token there in a values file you do not commit:
 
 ```yaml
 notifications:
@@ -230,9 +230,9 @@ notifications:
 
 If Argo CD renders its own chart from Git, every values file is in Git, so set `notifications.secret.create: false` and create the Secret with your secret tool instead.
 
-You don't need to add the notifications ClusterRole. The chart already gives the notifications controller access to Applications in every namespace, unless you set `createClusterRoles: false`; then add Argo CD's, as the plain manifests setup shows. It only watches the namespaces in `configs.params."application.namespaces"`, though, as the [apps in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/) guide describes.
+You do not need to add the notifications ClusterRole. The chart already gives the notifications controller access to Applications in every namespace, unless you set `createClusterRoles: false`; then add Argo CD's, as the plain manifests setup shows. It only watches the namespaces in `configs.params."application.namespaces"`, though, as the [apps in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/) guide describes.
 
-Sync your Argo CD release. Changing the init container restarts `argocd-server`. If it restarts before Cost Intelligence's UI is running, it starts without the plugin; see [If the tab doesn't appear](#if-the-tab-doesnt-appear).
+Sync your Argo CD release. Changing the init container restarts `argocd-server`. If it restarts before Cost Intelligence's UI is running, it starts without the plugin; see [If the tab does not appear](#if-the-tab-does-not-appear).
 
 If you set `notifications.secret.create: false`, create the Secret after that sync. If the chart created that Secret earlier, Argo CD tracks it, so when the Application prunes, the sync deletes it with every key in it, while the Application still shows Synced and Healthy. A Secret you create after the sync stays.
 
@@ -391,7 +391,7 @@ spec:
         emptyDir: {}
 ```
 
-The token goes into `argocd-notifications-secret`, which Argo CD's `install.yaml` creates empty. Add the key with your secret tool, or with `kubectl` if the Secret isn't in Git, in the shell where you set `TOKEN` in step 1:
+The token goes into `argocd-notifications-secret`, which Argo CD's `install.yaml` creates empty. Add the key with your secret tool, or with `kubectl` if the Secret is not in Git, in the shell where you set `TOKEN` in step 1:
 
 ```bash
 kubectl patch secret argocd-notifications-secret -n argocd --type merge \
@@ -400,7 +400,7 @@ kubectl patch secret argocd-notifications-secret -n argocd --type merge \
 
 If your Applications live in other namespaces as well as `argocd` ([apps in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/)), uncomment the two lines in `resources` above and use the same Argo CD version as your install. `install.yaml` only lets the notifications controller read Applications in `argocd`. Those two lines add Argo CD's `argocd-notifications-controller-cluster-apps` ClusterRole, which lets it read Applications, Secrets and ConfigMaps in every namespace. The controller also has to watch those namespaces, which `application.namespaces` in `argocd-cmd-params-cm` sets.
 
-Sync or apply your overlay. The `argocd-server` patch restarts it. If it restarts before Cost Intelligence's UI is running, it starts without the plugin; see [If the tab doesn't appear](#if-the-tab-doesnt-appear).
+Sync or apply your overlay. The `argocd-server` patch restarts it. If it restarts before Cost Intelligence's UI is running, it starts without the plugin; see [If the tab does not appear](#if-the-tab-does-not-appear).
 
 </details>
 
@@ -453,21 +453,21 @@ kubectl exec -n argocd "$POD" -c "$CONTAINER" -- ls /tmp/extensions
 
 The log says `OK`, or `UI extension installed successfully` with the installer, and the listing shows `extension-cost-intel.js`.
 
-Then open any Application in the Argo CD UI. It has a **Cost Intelligence** tab. Cost Intelligence measures each application when it starts, so most tabs show a cost within a few minutes. It's marked "Measured at install", or just "Measured" if Argo CD Notifications reported the application's last sync first. Sync an application and its tab shows the new cost within about half a minute. A new application can take up to about a quarter of an hour, since OpenCost has no data yet for the namespace its first sync creates, and Cost Intelligence measures it again during that time. If an application that already ran doesn't show its cost, see [Costs show $0 or "no data"](operations.md#costs-show-0-or-no-data).
+Then open any Application in the Argo CD UI. It has a **Cost Intelligence** tab. Cost Intelligence measures each application when it starts, so most tabs show a cost within a few minutes. It is marked "Measured at install", or just "Measured" if Argo CD Notifications reported the application's last sync first. Sync an application and its tab shows the new cost within about half a minute. A new application can take up to about a quarter of an hour, since OpenCost has no data yet for the namespace its first sync creates, and Cost Intelligence measures it again during that time. If an application that already ran does not show its cost, see [Costs show $0 or "no data"](operations.md#costs-show-0-or-no-data).
 
-## If the tab doesn't appear
+## If the tab does not appear
 
-[The Cost Intelligence tab doesn't appear](operations.md#the-cost-intelligence-tab-doesnt-appear) in the operations guide lists the usual causes; skip the ones about the hook. Also check what you added in step 3:
+[The Cost Intelligence tab does not appear](operations.md#the-cost-intelligence-tab-does-not-appear) in the operations guide lists the usual causes; skip the ones about the hook. Also check what you added in step 3:
 
-- `argocd-server` restarted before Cost Intelligence's UI was running, or hasn't restarted since you added the init container or changed `server.enable.proxy.extension`. The hook would restart it; here you do: `kubectl rollout restart deployment -n argocd -l app.kubernetes.io/name=argocd-server`. The Argo CD chart names the Deployment after your release, so this finds it by its label.
+- `argocd-server` restarted before Cost Intelligence's UI was running, or has not restarted since you added the init container or changed `server.enable.proxy.extension`. The hook would restart it; here you do: `kubectl rollout restart deployment -n argocd -l app.kubernetes.io/name=argocd-server`. The Argo CD chart names the Deployment after your release, so this finds it by its label.
 - The init container's URL has the wrong Service name, namespace or port. Check them with `kubectl get svc -n cost-intelligence`, then restart `argocd-server`.
-- The file name doesn't start with `extension` and end in `.js`. Argo CD ignores other files in `/tmp/extensions`.
+- The file name does not start with `extension` and end in `.js`. Argo CD ignores other files in `/tmp/extensions`.
 
 ## Upgrade and uninstall
 
-To upgrade, change `targetRevision` in the Cost Intelligence Application. With the installer, change the version in its two URLs as well. Your Argo CD configuration doesn't change otherwise.
+To upgrade, change `targetRevision` in the Cost Intelligence Application. With the installer, change the version in its two URLs as well. Your Argo CD configuration does not change otherwise.
 
-Cost Intelligence 0.1.0 used the name `argocd-cost-intelligence` and the namespace `argocd-cost-intel`. To upgrade from it, keep the Application's name and destination namespace, change `chart` to `cost-intelligence-argocd`, and add these values. A new name or namespace would start with an empty database, and without `nameOverride` the sync fails, because Kubernetes doesn't allow the labels that select the existing pods to change.
+Cost Intelligence 0.1.0 used the name `argocd-cost-intelligence` and the namespace `argocd-cost-intel`. To upgrade from it, keep the Application's name and destination namespace, change `chart` to `cost-intelligence-argocd`, and add these values. A new name or namespace would start with an empty database, and without `nameOverride` the sync fails, because Kubernetes does not allow the labels that select the existing pods to change.
 
 ```yaml
 nameOverride: argocd-cost-intelligence
@@ -476,7 +476,7 @@ namespace:
   name: argocd-cost-intel
 ```
 
-Your Secrets and Argo CD configuration stay as they are, since the Service names and the webhook token don't change. Metrics and alerts have new names, as [Upgrade from 0.1.0](installation.md#upgrade-from-010) describes.
+Your Secrets and Argo CD configuration stay as they are, since the Service names and the webhook token do not change. Metrics and alerts have new names, as [Upgrade from 0.1.0](installation.md#upgrade-from-010) describes.
 
 > **Warning:** Deleting the Cost Intelligence Application deletes the bundled PostgreSQL's PVC, and with it all stored cost history. Back it up first if you want to keep it; see [Backup, restore and pruning](operations.md#backup-restore-and-pruning).
 

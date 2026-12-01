@@ -26,19 +26,19 @@ The chart also runs a post-install/post-upgrade hook Job that changes Argo CD it
 | `argocd-notifications-secret` | The key `cost-intel-webhook-token`, the bearer token the webhook sends |
 | `argocd-server` Deployment | An init container, `cost-intel-extension`, and a volume that fetch the UI bundle from the UI Service |
 
-The hook works with Argo CD's `install.yaml` and with its Helm chart, whatever the release is called. It only writes keys of its own, named after `cost-intel`, so your triggers, templates and `policy.csv` stay as they are. `subscriptions` is one key shared by every subscription: the hook adds its entry only when it's missing, and keeps your entries and comments, but the list's formatting may change. If `argocd-notifications-cm` or `argocd-rbac-cm` doesn't exist, the hook skips it and logs that.
+The hook works with Argo CD's `install.yaml` and with its Helm chart, whatever the release is called. It only writes keys of its own, named after `cost-intel`, so your triggers, templates and `policy.csv` stay as they are. `subscriptions` is one key shared by every subscription: the hook adds its entry only when it is missing, and keeps your entries and comments, but the list's formatting may change. If `argocd-notifications-cm` or `argocd-rbac-cm` does not exist, the hook skips it and logs that.
 
 The hook then restarts `argocd-notifications-controller`, the UI Deployment and `argocd-server`, so the Argo CD UI reloads during an install or upgrade. When the hook succeeds it deletes its own ServiceAccount, ClusterRole and Job.
 
-The hook doesn't change Kubernetes RBAC for Argo CD. The webhook is sent only for Applications the notifications controller can read. For Applications outside the Argo CD namespace ([apps in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/)), the Argo CD Helm chart already gives it a ClusterRole, unless `createClusterRoles` is false. With Argo CD's `install.yaml`, or with that value off, apply the notifications ClusterRole and binding from Argo CD's `examples/k8s-rbac/argocd-server-applications`; its binding names the `argocd` namespace, so change that if Argo CD runs elsewhere.
+The hook does not change Kubernetes RBAC for Argo CD. The webhook is sent only for Applications the notifications controller can read. For Applications outside the Argo CD namespace ([apps in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/)), the Argo CD Helm chart already gives it a ClusterRole, unless `createClusterRoles` is false. With Argo CD's `install.yaml`, or with that value off, apply the notifications ClusterRole and binding from Argo CD's `examples/k8s-rbac/argocd-server-applications`; its binding names the `argocd` namespace, so change that if Argo CD runs elsewhere.
 
 ## Prerequisites
 
 | You need | Notes |
 |---|---|
-| A Kubernetes cluster | Any cluster Argo CD supports. OpenCost measures only the cluster it runs in, so Cost Intelligence measures only the applications Argo CD deploys to this cluster. If Argo CD also manages other clusters, applications deployed there aren't measured, and their tab says so; see [Limits and requirements](limits-and-requirements.md#only-this-cluster-is-measured). |
+| A Kubernetes cluster | Any cluster Argo CD supports. OpenCost measures only the cluster it runs in, so Cost Intelligence measures only the applications Argo CD deploys to this cluster. If Argo CD also manages other clusters, applications deployed there are not measured, and their tab says so; see [Limits and requirements](limits-and-requirements.md#only-this-cluster-is-measured). |
 | Argo CD 3.4, 3.5 or 3.6 | The plugin uses the proxy extension feature, which the hook turns on. `argocd-notifications-controller` must be running in `argoCd.namespace`. |
-| OpenCost 1.121.1 or later | The backend and exporter call it on port 9003. The default URL is `http://opencost.opencost:9003`. If you don't have it yet, see [Install OpenCost first](#install-opencost-first). OpenCost's Prometheus must also scrape OpenCost, or applications can show $0 next to their namespace's cost. |
+| OpenCost 1.121.1 or later | The backend and exporter call it on port 9003. The default URL is `http://opencost.opencost:9003`. If you do not have it yet, see [Install OpenCost first](#install-opencost-first). OpenCost's Prometheus must also scrape OpenCost, or applications can show $0 next to their namespace's cost. |
 | Helm 3.8 or later | The chart is published as an OCI artifact. |
 | Cluster-admin | The chart creates ClusterRoles, and the hook patches resources in the Argo CD namespace. |
 | A default StorageClass | The bundled PostgreSQL claims a 20 GiB PVC. Without a default class, set `postgres.persistence.storageClassName`. |
@@ -57,19 +57,19 @@ The chart's NetworkPolicies only limit incoming traffic. The backend accepts `ar
 
 [Operations](operations.md#networkpolicy) explains how the policies work and what to do if your CNI blocks kubelet probes.
 
-> **Warning:** Clusters that use Flannel on its own don't enforce NetworkPolicy. Install with `--set networkPolicy.enabled=false` there. Otherwise the policies do nothing, and you'd think you were protected when you aren't. k3s and k3d use Flannel too, but k3s has its own policy controller, so they enforce NetworkPolicy unless k3s was started with `--disable-network-policy`.
+> **Warning:** Clusters that use Flannel on its own do not enforce NetworkPolicy. Install with `--set networkPolicy.enabled=false` there. Otherwise the policies do nothing, and you would think you were protected when you are not. k3s and k3d use Flannel too, but k3s has its own policy controller, so they enforce NetworkPolicy unless k3s was started with `--disable-network-policy`.
 
 ### Images
 
-The images are public on GHCR, so you don't need a pull secret: `ghcr.io/octopusdeploy/cost-intelligence-argocd:v0.2.0` and `ghcr.io/octopusdeploy/cost-intelligence-argocd-ui:v0.2.0`. The hook Job (`postInstallHook.image`, `alpine/k8s`) and the `argocd-server` init container (`postInstallHook.extensionInitImage`, `busybox:1.37.0`) pull images too. Mirror those if your cluster can't reach public registries. A replacement for the hook image needs `kubectl`, `jq` and `yq` (mikefarah/yq v4); one for the init container needs `sh` and `wget`.
+The images are public on GHCR, so you do not need a pull secret: `ghcr.io/octopusdeploy/cost-intelligence-argocd:v0.2.0` and `ghcr.io/octopusdeploy/cost-intelligence-argocd-ui:v0.2.0`. The hook Job (`postInstallHook.image`, `alpine/k8s`) and the `argocd-server` init container (`postInstallHook.extensionInitImage`, `busybox:1.37.0`) pull images too. Mirror those if your cluster cannot reach public registries. A replacement for the hook image needs `kubectl`, `jq` and `yq` (mikefarah/yq v4); one for the init container needs `sh` and `wget`.
 
 ## Install
 
 ### Install OpenCost first
 
-Skip this if OpenCost already runs in the cluster. Cost Intelligence doesn't install OpenCost for you. The steps below follow [OpenCost's install guide](https://www.opencost.io/docs/installation/install) and put OpenCost at `http://opencost.opencost:9003`, the address the chart uses by default, so you don't need to set `openCost.baseURL`.
+Skip this if OpenCost already runs in the cluster. Cost Intelligence does not install OpenCost for you. The steps below follow [OpenCost's install guide](https://www.opencost.io/docs/installation/install) and put OpenCost at `http://opencost.opencost:9003`, the address the chart uses by default, so you do not need to set `openCost.baseURL`.
 
-OpenCost reads its data from Prometheus, and that Prometheus must also scrape OpenCost. If it doesn't, applications show $0 next to their namespace's cost.
+OpenCost reads its data from Prometheus, and that Prometheus must also scrape OpenCost. If it does not, applications show $0 next to their namespace's cost.
 
 **Without Prometheus.** Install it the way OpenCost's [Prometheus guide](https://www.opencost.io/docs/installation/prometheus) does. The last line adds the scrape job for OpenCost:
 
@@ -116,13 +116,13 @@ It runs as `opencost` in the `opencost` namespace, so the default OpenCost URL w
 
 ### Choose your settings
 
-**PostgreSQL password.** The chart stores it in a Secret called `postgres-credentials`. Don't commit it. To manage that Secret yourself, see [PostgreSQL credentials](configuration.md#postgresql-credentials).
+**PostgreSQL password.** The chart stores it in a Secret called `postgres-credentials`. Do not commit it. To manage that Secret yourself, see [PostgreSQL credentials](configuration.md#postgresql-credentials).
 
-**OpenCost URL**, if it isn't `http://opencost.opencost:9003`: `--set openCost.baseURL=http://<service>.<namespace>.svc.cluster.local:9003`.
+**OpenCost URL**, if it is not `http://opencost.opencost:9003`: `--set openCost.baseURL=http://<service>.<namespace>.svc.cluster.local:9003`.
 
-**Argo CD namespace**, if it isn't `argocd`: `--set argoCd.namespace=<namespace>`.
+**Argo CD namespace**, if it is not `argocd`: `--set argoCd.namespace=<namespace>`.
 
-**Who sees cluster-wide costs.** The Namespaces, Idle spend and Chargeback pages show what every team spends. Argo CD's extension proxy can only check whether a viewer may `get` one Application, so one Application acts as the gate: anyone who can view it sees cluster-wide costs. You don't have to pick one:
+**Who sees cluster-wide costs.** The Namespaces, Idle spend and Chargeback pages show what every team spends. Argo CD's extension proxy can only check whether a viewer may `get` one Application, so one Application acts as the gate: anyone who can view it sees cluster-wide costs. You do not have to pick one:
 
 - If an Argo CD Application installs Cost Intelligence, that Application is the gate. The service finds it from the tracking annotation Argo CD puts on its Deployment.
 - If you install with `helm install`, as below, the chart creates an Application called `cost-intelligence-access` in the Argo CD namespace, in an AppProject of the same name that permits no resources. It deploys nothing and is never measured; it exists only to be the gate. Its chart is an empty one the service itself serves, so it needs no repository.
@@ -171,9 +171,9 @@ The hook allows the built-in `admin` role. It writes this line to `policy.cost-i
 p, role:admin, extensions, invoke, cost-intel, allow
 ```
 
-Argo CD appends every `policy.<name>.csv` key to `policy.csv`, so your own rules aren't touched. To manage the rule yourself, install with `--set argoCd.rbac.grantAdmin=false`. The hook then removes its key, unless you've changed it.
+Argo CD appends every `policy.<name>.csv` key to `policy.csv`, so your own rules are not touched. To manage the rule yourself, install with `--set argoCd.rbac.grantAdmin=false`. The hook then removes its key, unless you have changed it.
 
-Every other role needs its own rule. Don't add it to `policy.cost-intel.csv`, because the hook rewrites that key on every upgrade. Use a key of your own instead, such as `policy.cost-intel-viewers.csv`, or `policy.csv`. A merge patch that sets a new key leaves the others alone:
+Every other role needs its own rule. Do not add it to `policy.cost-intel.csv`, because the hook rewrites that key on every upgrade. Use a key of your own instead, such as `policy.cost-intel-viewers.csv`, or `policy.csv`. A merge patch that sets a new key leaves the others alone:
 
 ```bash
 kubectl patch configmap argocd-rbac-cm -n argocd --type merge -p '{"data":{"policy.cost-intel-viewers.csv":"p, role:cost-viewer, extensions, invoke, cost-intel, allow\n"}}'
@@ -195,14 +195,14 @@ If Git also manages Argo CD itself, follow [Install when Git manages Argo CD](gi
 
 For an example Application, see [Step 2 of that guide](gitops-install.md#step-2-add-the-cost-intelligence-application). It sets `features.autoPatchArgoCd: false`, because in that guide Git holds Argo CD's settings and Step 3 changes them there. If you apply it with `kubectl`, Kubernetes may print a warning that `resources-finalizer.argocd.argoproj.io` should be "a domain-qualified finalizer name". It is harmless: the Application is created and the finalizer still works.
 
-The chart generates the sync webhook's token and reads it back on `helm upgrade`, so it stays the same. Argo CD and `helm template` render without cluster access, so they'd generate a new token on every render. That restarts the backend each time and leaves the Application permanently out of sync. Create the Secret yourself instead:
+The chart generates the sync webhook's token and reads it back on `helm upgrade`, so it stays the same. Argo CD and `helm template` render without cluster access, so they would generate a new token on every render. That restarts the backend each time and leaves the Application permanently out of sync. Create the Secret yourself instead:
 
 ```bash
 kubectl create secret generic cost-intel-webhook -n cost-intelligence \
   --from-literal=token=$(openssl rand -hex 24)
 ```
 
-Then set `webhook.existingSecret=cost-intel-webhook`. Give the database password the same treatment: use `postgres.auth.existingSecret`, or a values file that isn't in version control, because a render can't read the generated password back.
+Then set `webhook.existingSecret=cost-intel-webhook`. Give the database password the same treatment: use `postgres.auth.existingSecret`, or a values file that is not in version control, because a render cannot read the generated password back.
 
 To rotate the webhook token, update the Secret and run the hook again (`helm upgrade`, or sync the chart). Then restart the backend, which reads the token only at startup:
 
@@ -230,15 +230,15 @@ kubectl port-forward svc/cost-intelligence-argocd 18080:8080 -n cost-intelligenc
 curl -s http://localhost:18080/health      # {"status":"ok"}
 ```
 
-Then open any Application in Argo CD. It has a **Cost Intelligence** tab. When the backend starts, it measures every application that has no cost yet, so most tabs show a cost within a few minutes. It's marked "Measured at install", or just "Measured" if Argo CD Notifications reported the application's last sync first. If OpenCost has no data yet for an application's namespace, or doesn't answer, the backend tries again for about a quarter of an hour; after that the tab stays empty until the application's next successful sync.
+Then open any Application in Argo CD. It has a **Cost Intelligence** tab. When the backend starts, it measures every application that has no cost yet, so most tabs show a cost within a few minutes. It is marked "Measured at install", or just "Measured" if Argo CD Notifications reported the application's last sync first. If OpenCost has no data yet for an application's namespace, or does not answer, the backend tries again for about a quarter of an hour; after that the tab stays empty until the application's next successful sync.
 
 Each sync measures the application again: Argo CD Notifications calls the webhook, the backend waits 5 seconds, asks OpenCost and stores the result, and the tab shows it within the UI's 30-second refresh. A new application can take up to about a quarter of an hour: its first sync creates its namespace, which OpenCost has no data for yet, so the backend measures it again after 1, 2, 4 and 8 minutes.
 
 ## Optional: rightsizing
 
-Cost Intelligence can tell you which requests to set for each container and what that would save per month. It doesn't work this out itself. It reads the recommendations of the [Vertical Pod Autoscaler](https://github.com/kubernetes/autoscaler/tree/master/vertical-pod-autoscaler) (VPA) and prices them with OpenCost.
+Cost Intelligence can tell you which requests to set for each container and what that would save per month. It does not work this out itself. It reads the recommendations of the [Vertical Pod Autoscaler](https://github.com/kubernetes/autoscaler/tree/master/vertical-pod-autoscaler) (VPA) and prices them with OpenCost.
 
-Without a VPA the rest of the plugin works as usual and rightsizing stays hidden. The chart doesn't install a VPA, and the service never creates or changes one. It only reads them.
+Without a VPA the rest of the plugin works as usual and rightsizing stays hidden. The chart does not install a VPA, and the service never creates or changes one. It only reads them.
 
 You need three things:
 
@@ -269,14 +269,14 @@ You need three things:
 
 What to expect:
 
-- The VPA needs some usage history. Until it has a recommendation, the **Resources** tab says so. For its first day the recommendation is shown as **Not enough data yet**, with no requests to set and no saving, because minutes or hours of use miss the daily peak. After that, while the upper bound is still far above the target, the recommendation is marked low confidence, the upper bound is hidden and there's no memory-limit warning. A container that uses almost nothing gets the VPA's minimum, not a measured figure.
-- Once there is a recommendation, **Actual costs** names the workloads to change and the monthly saving or cost, when it's at least $1. **Resources** shows each container's requests next to the VPA's range, and the requests to paste into your manifest.
+- The VPA needs some usage history. Until it has a recommendation, the **Resources** tab says so. For its first day the recommendation is shown as **Not enough data yet**, with no requests to set and no saving, because minutes or hours of use miss the daily peak. After that, while the upper bound is still far above the target, the recommendation is marked low confidence, the upper bound is hidden and there is no memory-limit warning. A container that uses almost nothing gets the VPA's minimum, not a measured figure.
+- Once there is a recommendation, **Actual costs** names the workloads to change and the monthly saving or cost, when it is at least $1. **Resources** shows each container's requests next to the VPA's range, and the requests to paste into your manifest.
 - Only requests are suggested. Limits are left alone, except for a warning when a memory limit is below the most the VPA expects the container to need.
 - The application must have synced since you installed or upgraded Cost Intelligence, so that its cost record lists the workloads it manages.
 
 ## Optional: cloud service costs
 
-OpenCost measures what runs in Kubernetes. It can't see cloud services such as RDS, ElastiCache or S3. To cover those, the service accepts cost estimates from [Infracost](https://www.infracost.io/) (or a compatible tool) that your CI pipeline pushes to it through Argo CD.
+OpenCost measures what runs in Kubernetes. It cannot see cloud services such as RDS, ElastiCache or S3. To cover those, the service accepts cost estimates from [Infracost](https://www.infracost.io/) (or a compatible tool) that your CI pipeline pushes to it through Argo CD.
 
 Add one step to your CI workflow after `terraform plan`:
 
@@ -312,16 +312,16 @@ The service answers `200` with the estimate it stored. Each push replaces the ap
 
 | Status | Cause |
 |---|---|
-| `400` | The body isn't Infracost JSON or is over 10 MB, or `source` isn't `infracost`. Argo CD also answers `400` when a header is missing |
-| `401` | Argo CD refused the call: the token may not `get` the Application or `invoke` `cost-intel`, or `Argocd-Project-Name` isn't the Application's project. The `argocd-server` log has the reason |
+| `400` | The body is not Infracost JSON or is over 10 MB, or `source` is not `infracost`. Argo CD also answers `400` when a header is missing |
+| `401` | Argo CD refused the call: the token may not `get` the Application or `invoke` `cost-intel`, or `Argocd-Project-Name` is not the Application's project. The `argocd-server` log has the reason |
 | `403` | `Argocd-Application-Name` names a different application from the URL |
-| `500` | The estimate couldn't be saved. The service log has the reason |
+| `500` | The estimate could not be saved. The service log has the reason |
 
-The **Actual costs** tab then shows a full-stack monthly cost card: Kubernetes compute, cloud services and the total. The card warns when the estimate is more than 7 days old, and it's hidden when nothing has been pushed.
+The **Actual costs** tab then shows a full-stack monthly cost card: Kubernetes compute, cloud services and the total. The card warns when the estimate is more than 7 days old, and it is hidden when nothing has been pushed.
 
 ## Optional: Prometheus metrics
 
-By default the chart serves metrics on port 9102: each Application's cost per hour (from the exporter) and the health of each API replica. If your Prometheus scrapes by `prometheus.io/*` pod annotations (the `prometheus-community/prometheus` chart does), you don't need to do anything else, as long as it scrapes with `honor_labels: true`. Two settings are worth checking:
+By default the chart serves metrics on port 9102: each Application's cost per hour (from the exporter) and the health of each API replica. If your Prometheus scrapes by `prometheus.io/*` pod annotations (the `prometheus-community/prometheus` chart does), you do not need to do anything else, as long as it scrapes with `honor_labels: true`. Two settings are worth checking:
 
 - **Who may scrape.** The NetworkPolicy admits only `metrics.allowedFrom`, by default the `monitoring` namespace. If your Prometheus runs somewhere else, its scrapes time out until you set it; see [Prometheus metrics](metrics.md#security).
 - **The Prometheus Operator.** Use `metrics.serviceMonitor.enabled`, `metrics.prometheusRule.enabled`, their `labels`, and `metrics.podAnnotations=false`. See [Prometheus metrics](metrics.md#prometheus-operator).
@@ -330,7 +330,7 @@ Anyone who can query that Prometheus sees every Application's cost, whatever Arg
 
 ## Upgrade
 
-Database migrations are built into the backend and run when it starts, so an upgrade needs no manual database work. The PostgreSQL password is read back from the existing Secret, so you don't pass it again.
+Database migrations are built into the backend and run when it starts, so an upgrade needs no manual database work. The PostgreSQL password is read back from the existing Secret, so you do not pass it again.
 
 ```bash
 helm upgrade cost-intelligence-argocd \
@@ -342,13 +342,13 @@ helm upgrade cost-intelligence-argocd \
   --wait --timeout 10m
 ```
 
-Keep your settings in a values file and pass it with `-f` every time. `--reuse-values` works too, but it pins every chart default to the old release, so values that a newer chart adds aren't picked up. Read the [changelog](../CHANGELOG.md) for anything that needs action on your side.
+Keep your settings in a values file and pass it with `-f` every time. `--reuse-values` works too, but it pins every chart default to the old release, so values that a newer chart adds are not picked up. Read the [changelog](../CHANGELOG.md) for anything that needs action on your side.
 
 The hook runs again on every upgrade. That keeps Argo CD's configuration in step with the chart (including the webhook token) and restarts `argocd-server`.
 
 ### Upgrade from 0.1.0
 
-Version 0.1.0 used the name `argocd-cost-intelligence`, and its namespace was `argocd-cost-intel`. Keep both when you upgrade an install from that version: the PostgreSQL data stays in the old namespace, and Kubernetes doesn't allow the labels that select the existing pods to change.
+Version 0.1.0 used the name `argocd-cost-intelligence`, and its namespace was `argocd-cost-intel`. Keep both when you upgrade an install from that version: the PostgreSQL data stays in the old namespace, and Kubernetes does not allow the labels that select the existing pods to change.
 
 ```bash
 helm upgrade argocd-cost-intelligence \
@@ -362,7 +362,7 @@ helm upgrade argocd-cost-intelligence \
   --wait --timeout 10m
 ```
 
-The webhook Secret has a new name, so the upgrade creates a new token and the hook passes it to Argo CD. A sync that finishes before the hook has run can be refused, and its cost is then recorded at the application's next sync. If you set up Argo CD Notifications yourself, check that it sends the new token. With `webhook.existingSecret`, the token doesn't change.
+The webhook Secret has a new name, so the upgrade creates a new token and the hook passes it to Argo CD. A sync that finishes before the hook has run can be refused, and its cost is then recorded at the application's next sync. If you set up Argo CD Notifications yourself, check that it sends the new token. With `webhook.existingSecret`, the token does not change.
 
 If your values set pod anti-affinity on `app.kubernetes.io/name`, as `values-production.yaml` does, change the value to `argocd-cost-intelligence`. Otherwise it matches no pods, and replicas can end up on one node.
 
@@ -376,7 +376,7 @@ If Git manages the install, see [Upgrade and uninstall](gitops-install.md#upgrad
 helm uninstall cost-intelligence-argocd -n cost-intelligence
 ```
 
-> **Warning:** This deletes the PostgreSQL PVC, and with it all stored cost history. The chart doesn't mark the PVC to be kept. [Back up first](operations.md#backup-restore-and-pruning) if you want the data. If the chart created the namespace, `helm uninstall` removes that too.
+> **Warning:** This deletes the PostgreSQL PVC, and with it all stored cost history. The chart does not mark the PVC to be kept. [Back up first](operations.md#backup-restore-and-pruning) if you want the data. If the chart created the namespace, `helm uninstall` removes that too.
 
 The hook's changes to Argo CD stay behind. Remove them in this order. A `remove` fails if its key is already gone, so skip that command if so.
 
