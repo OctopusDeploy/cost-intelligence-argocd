@@ -44,7 +44,7 @@ A **CPU request suggestion** appears when pods use less than half of their CPU r
 
 To set a budget, add the `cost-intelligence.octopus.com/monthly-budget` annotation to the Application, in its manifest or with `kubectl annotate`. The value is a positive number of dollars per month with at most two decimals, such as `500` or `1250.50`. Anything else, such as `500 USD` or `1,000`, shows a note in place of the gauge.
 
-An application without the annotation shows no budget, and neither does a measurement that covers the whole namespace, because that isn't the application's own cost.
+An application without the annotation shows no budget, and neither does a measurement that covers the whole namespace, because that is not the application's own cost.
 
 ## Resources
 

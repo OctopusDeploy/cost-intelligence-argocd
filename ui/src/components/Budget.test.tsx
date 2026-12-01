@@ -8,8 +8,8 @@ import { BudgetGauge } from './Budget';
 describe('BudgetGauge', () => {
   it.each([
     [300, 'Within budget', 'accent', 'success'],
-    [400, 'Getting close', 'warning', 'warning'],
-    [480, 'Nearly at budget', 'danger', 'danger'],
+    [400, 'Above 75% of budget', 'warning', 'warning'],
+    [480, 'Above 90% of budget', 'danger', 'danger'],
     [600, 'Over budget', 'danger', 'danger'],
   ] as const)('colours $%d of $500 as %s', (cost, label, fill, icon) => {
     const t = renderHook(() => useTokens()).result.current;

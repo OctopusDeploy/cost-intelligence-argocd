@@ -9,8 +9,8 @@ export type Budget =
   | { kind: 'unreadable'; value: string }
   | { kind: 'set'; amount: number; cost: number; fraction: number; share: string; level: BudgetLevel };
 
-const CLOSE_ABOVE = 75;
-const NEARLY_ABOVE = 90;
+export const CLOSE_ABOVE = 75;
+export const NEARLY_ABOVE = 90;
 const OVER_ABOVE = 100;
 
 // At most this much of a value that can't be read is shown: an annotation can hold 256 KiB.

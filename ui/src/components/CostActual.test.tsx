@@ -363,8 +363,8 @@ describe('CostActual', () => {
     });
 
     it.each([
-      ['700', 'Getting close', '77%', 77],
-      ['590', 'Nearly at budget', '91%', 91],
+      ['700', 'Above 75% of budget', '77%', 77],
+      ['590', 'Above 90% of budget', '91%', 91],
     ])('at a budget of %s reads %s', (annotation, label, share, now) => {
       renderBudget(annotation);
 
@@ -390,7 +390,7 @@ describe('CostActual', () => {
     it('shows what it expected in place of the gauge for a value it cannot read', () => {
       renderBudget('500 USD');
 
-      expect(budgetRow().textContent).toContain("value, 500 USD, can't be read");
+      expect(budgetRow().textContent).toContain("value, 500 USD, cannot be read");
       expect(budgetRow().textContent).toContain('such as 500');
       expect(screen.queryByRole('meter')).toBeNull();
       expect(banner()).toBeUndefined();

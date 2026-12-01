@@ -2,15 +2,15 @@ import React from 'react';
 import { CheckIcon, ErrorIcon, WarningIcon } from './icons';
 import { Callout } from './Notice';
 import { Tokens, useTokens } from '../theme/tokens';
-import { Budget, BUDGET_ANNOTATION, BudgetLevel } from '../utils/budget';
+import { Budget, BUDGET_ANNOTATION, BudgetLevel, CLOSE_ABOVE, NEARLY_ABOVE } from '../utils/budget';
 import { formatMoney } from '../utils/format';
 
 type SetBudget = Extract<Budget, { kind: 'set' }>;
 
 const LABELS: Record<BudgetLevel, string> = {
   within: 'Within budget',
-  close: 'Getting close',
-  nearly: 'Nearly at budget',
+  close: `Above ${CLOSE_ABOVE}% of budget`,
+  nearly: `Above ${NEARLY_ABOVE}% of budget`,
   over: 'Over budget',
 };
 
@@ -26,7 +26,7 @@ export const BudgetGauge: React.FC<{ budget: Budget }> = ({ budget }) => {
           'The budget annotation has no value.'
         ) : (
           <>
-            The budget annotation&apos;s value, <code style={codeStyle}>{budget.value}</code>, can&apos;t be read.
+            The budget annotation&apos;s value, <code style={codeStyle}>{budget.value}</code>, cannot be read.
           </>
         )}{' '}
         Expected a positive number of dollars per month, such as <code style={codeStyle}>500</code>.
