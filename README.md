@@ -9,6 +9,10 @@ Cost Intelligence for Argo CD shows what each Argo CD application actually costs
 
 ![Actual costs: monthly cost, change since the last sync, rightsizing advice, cost breakdown and resource efficiency](docs/images/actual-costs.webp)
 
+## Try it on a laptop
+
+To see the plugin before you install it, `scripts/demo.sh up` creates a local k3d cluster with Argo CD, a mock OpenCost and three sample applications, and prints the Argo CD URL and login. It needs only Docker, k3d, kubectl and Helm, every cost in it is made up, and `scripts/demo.sh down` removes it. See [Try it on a laptop](docs/demo.md).
+
 ## Quick start
 
 Requires Argo CD 3.4, 3.5 or 3.6 on a Kubernetes version it supports, OpenCost 1.121.1+ and Helm 3.8+ ([Limits and requirements](docs/limits-and-requirements.md)). If you do not have OpenCost yet, start with [Install OpenCost first](docs/installation.md#install-opencost-first).
@@ -78,6 +82,7 @@ The guides are also published at [cost-intelligence-argocd.readthedocs.io](https
 |---|---|
 | Understand the figures on the Cost Intelligence tab | [How costs are measured](docs/how-costs-are-measured.md) |
 | Check what it runs on and what it does not do | [Limits and requirements](docs/limits-and-requirements.md) |
+| Try it on a laptop with made-up costs | [Try it on a laptop](docs/demo.md) |
 | Install the plugin, upgrade it or remove it | [Installation](docs/installation.md) |
 | Install it when Git manages Argo CD | [Install when Git manages Argo CD](docs/gitops-install.md) |
 | Look up a Helm value or manage secrets | [Configuration](docs/configuration.md) |
