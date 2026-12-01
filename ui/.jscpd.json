@@ -1,0 +1,8 @@
+{
+  "pattern": "src/**/*.{ts,tsx}",
+  "ignore": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/test/**"],
+  "minTokens": 50,
+  "minLines": 5,
+  "crossFormats": ["typescript,tsx"],
+  "failOnEmpty": true
+}

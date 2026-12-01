@@ -41,11 +41,11 @@ export function spanDays({ from, to }: DayRange): number {
 }
 
 // monthStart and monthEnd bound the calendar month a day falls in.
-export function monthStart(date: string): string {
+function monthStart(date: string): string {
   return `${date.slice(0, 7)}-01`;
 }
 
-export function monthEnd(date: string): string {
+function monthEnd(date: string): string {
   const d = new Date(parse(date));
   return format(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0));
 }
@@ -74,11 +74,11 @@ export function presetRange(id: Exclude<RangeId, 'custom'>, today: string): DayR
 // customRangeError says why a custom range cannot be shown, or returns null when it can.
 export function customRangeError(range: DayRange, today: string): string | null {
   if (!DATE.test(range.from) || !DATE.test(range.to) || Number.isNaN(parse(range.from)) || Number.isNaN(parse(range.to))) {
-    return 'Pick both a start and an end date.';
+    return 'Select both a start and an end date.';
   }
   if (range.from > range.to) return 'The start must be on or before the end.';
   if (range.from > today) return 'The start cannot be in the future.';
-  if (spanDays(range) > MAX_RANGE_DAYS) return `Pick at most ${MAX_RANGE_DAYS} days.`;
+  if (spanDays(range) > MAX_RANGE_DAYS) return `Select at most ${MAX_RANGE_DAYS} days.`;
   return null;
 }
 

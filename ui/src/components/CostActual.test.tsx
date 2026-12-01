@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CostActual } from './CostActual';
 import { useDataQuality } from '../hooks/useDataQuality';
 import { CostData, CostTrend } from '../utils/api';
+import { ManagedResource } from '../utils/ownership';
 import { shopRightsizing } from '../test/rightsizing';
 
 vi.mock('../hooks/useDataQuality', () => ({ useDataQuality: vi.fn() }));
@@ -209,7 +210,7 @@ describe('CostActual', () => {
         pods: [pod('api', 200), pod('worker', 50)],
       });
       render(
-        <CostActual data={latest} trend={trend} loading={false} error={null} managedControllers={new Set(['worker'])} />
+        <CostActual data={latest} trend={trend} loading={false} error={null} managedResources={[{ kind: 'Deployment', name: 'worker' }]} />
       );
 
       expect(stat('Since last sync')).toEqual({
@@ -257,8 +258,11 @@ describe('CostActual', () => {
       efficiency: { ...fixture().efficiency!, cpuIdleCost: 40, ramIdleCost: 15 },
       pods: [pod('worker', 100), pod('report-29312345', 10)],
     });
-    const managed = new Set(['worker', 'report']);
-    const renderAlone = (previous: Partial<CostData> | null, managedControllers: Set<string> = managed) =>
+    const managed: ManagedResource[] = [
+      { kind: 'Deployment', name: 'worker' },
+      { kind: 'CronJob', name: 'report' },
+    ];
+    const renderAlone = (previous: Partial<CostData> | null, managedResources: ManagedResource[] = managed) =>
       render(
         <CostActual
           data={latest}
@@ -266,7 +270,7 @@ describe('CostActual', () => {
           loading={false}
           error={null}
           onShowResources={vi.fn()}
-          managedControllers={managedControllers}
+          managedResources={managedResources}
         />
       );
 
@@ -323,7 +327,7 @@ describe('CostActual', () => {
           totalMonthlyCost: 300,
           pods: [pod('api', 200), pod('worker', 100)],
         },
-        new Set()
+        []
       );
 
       expect(stat('Since last sync')).toEqual({
@@ -431,7 +435,7 @@ describe('CostActual', () => {
           loading={false}
           error={null}
           onShowResources={vi.fn()}
-          managedControllers={new Set(['worker'])}
+          managedResources={[{ kind: 'Deployment', name: 'worker' }]}
         />
       );
 
@@ -506,7 +510,7 @@ describe('CostActual', () => {
     expect(within(card).getByRole('heading').textContent).toBe('Lower the CPU request of simple-deployment');
     expect(card.textContent).toContain('It requests 1.00 cores and uses 0.40 cores on average.');
     expect(card.textContent).toContain('Requesting 500m would save about $163/mo.');
-    expect(card.textContent).toContain("Peak CPU isn't collected");
+    expect(card.textContent).toContain('Peak CPU is not collected');
 
     fireEvent.click(within(card).getByRole('button', { name: 'View resources' }));
     expect(onShowResources).toHaveBeenCalledTimes(1);
@@ -672,8 +676,31 @@ describe('CostActual', () => {
 
     const notice = screen.getByRole('status');
     expect(notice.textContent).toContain('Cost alert');
-    expect(notice.textContent).toContain('Cost is 4× the average');
+    expect(notice.textContent).toContain('Cost is 300% above the 5-record average ($120.00/mo)');
     expect(notice.textContent).toContain('Rolling average over the last 5 syncs: $120.00/mo');
+  });
+
+  it('groups the thousands of the average in the anomaly summary', () => {
+    render(
+      <CostActual
+        data={fixture({
+          anomaly: {
+            severity: 'warning',
+            score: 0.516,
+            rollingAvg: 6068.84,
+            recordCount: 3,
+            message: 'Cost is 52% above the 3-record average ($6068.84/mo)',
+          },
+        })}
+        trend={null}
+        loading={false}
+        error={null}
+      />
+    );
+
+    const notice = screen.getByRole('status');
+    expect(notice.textContent).toContain('Cost is 52% above the 3-record average ($6,068.84/mo)');
+    expect(notice.textContent).not.toContain('$6068.84');
   });
 
   it('shows loading, error and empty states', () => {

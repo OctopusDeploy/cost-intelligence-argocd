@@ -75,7 +75,7 @@ export const WasteRankingCard: React.FC<Props> = ({
         id={TITLE_ID}
         icon={<GaugeIcon />}
         title="Apps by idle spend"
-        detail="Requested CPU and memory that each app's own pods didn't use, per month"
+        detail="Requested CPU and memory that each app's own pods did not use, per month"
         action={action}
       />
       {body}

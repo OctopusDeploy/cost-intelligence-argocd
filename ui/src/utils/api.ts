@@ -613,14 +613,14 @@ class CostIntelligenceAPI {
         const body = await response.text().catch(() => '');
         if (response.status === 503 && body.includes(APPLICATION_LIST_FAILED)) {
           throw new ApplicationListError(
-            "Couldn't list the Argo CD applications, so apps on other clusters can't be left out."
+            'Could not list the Argo CD applications, so apps on other clusters cannot be left out.'
           );
         }
         throw new Error(`${response.status}: ${body || response.statusText}`);
       }
       return await response.json();
     } catch (error) {
-      console.error('Failed to fetch the waste ranking:', error);
+      console.error('Failed to fetch the idle spend ranking:', error);
       throw error;
     }
   }

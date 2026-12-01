@@ -121,7 +121,7 @@ describe('IdleSpendView', () => {
   });
 
   it('shows an error in place of the ranking', () => {
-    const error = "Couldn't list the Argo CD applications, so apps on other clusters can't be left out.";
+    const error = 'Could not list the Argo CD applications, so apps on other clusters cannot be left out.';
     view(waste({ apps }, { error }));
 
     expect(screen.getByRole('alert').textContent).toContain(error);

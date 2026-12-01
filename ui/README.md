@@ -14,7 +14,9 @@ Node.js 22 (the version `Dockerfile` builds with).
 ```bash
 cd ui
 npm install
-npm run lint        # ESLint 8 + @typescript-eslint 6
+npm run lint        # ESLint 9 (flat config) + typescript-eslint 8
+npm run knip        # unused files, exports and dependencies
+npm run duplicates  # copy-pasted code not in .jscpd-baseline.json (-- --update rewrites it)
 npm run typecheck   # tsc --noEmit (includes tests)
 npm test            # Vitest + jsdom + Testing Library
 npm run build       # webpack 5 production build -> dist/index.js
@@ -22,7 +24,7 @@ npm run dev         # webpack --watch, development mode
 npm start           # webpack-dev-server on :3000
 ```
 
-A change is done when lint, typecheck, test and build all pass and `find src -name '*.d.ts'` prints nothing.
+A change is done when lint, knip, duplicates, typecheck, test and build all pass and `find src -name '*.d.ts'` prints nothing.
 
 ## How Argo CD loads it
 
@@ -60,7 +62,7 @@ ui/src/
 └── test/            # shared test setup and fixtures
 ```
 
-Tests sit next to the code as `*.test.ts(x)`. Build configuration: `webpack.config.js`, `tsconfig.json`, `.eslintrc.cjs`, `vitest.config.ts`.
+Tests sit next to the code as `*.test.ts(x)`. Build configuration: `webpack.config.js`, `tsconfig.json`, `eslint.config.mjs`, `vitest.config.ts`. Lint baselines: `eslint-suppressions.json` and `.jscpd-baseline.json`.
 
 ## Conventions
 

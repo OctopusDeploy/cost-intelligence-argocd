@@ -60,7 +60,7 @@ export const ErrorNotice: React.FC<{ message: string }> = ({ message }) => {
       }}
     >
       <ErrorIcon color={t.danger} />
-      <span>Couldn&apos;t load cost data: {message}</span>
+      <span>Could not load cost data: {message}</span>
     </div>
   );
 };
