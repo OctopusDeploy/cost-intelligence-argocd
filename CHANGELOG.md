@@ -16,6 +16,11 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - Two Applications in one namespace never claim the same pod: a pod an owner label would give to an Application is left alone when another Application of the namespace owns it, by its controller or by a label too. A pod that only labels match, for several Applications, stays in the namespace. When the Application list can't be read, no owner label claims a pod until the next measurement, as one of the other Applications may own it.
 - Rightsizing lists workloads only (Deployments, StatefulSets, Rollouts, ...), plus any other kind a VPA targets, not the routes, gateways and KEDA objects an Application also lists.
 - `UNMANAGED_GROUP_LABELS` (`costIntelligence.unmanagedGroupLabels`, off by default) groups pods in the namespace view and in an application's pod list, so CI job pods read per team and project. Presentation only.
+### Fixed
+
+- The namespace page now counts the pods of an application's CronJob runs and Argo Rollouts under the application, the same way the application's own cost is measured, instead of listing them as not managed by an Argo CD app.
+- The cost anomaly notice now groups the thousands of the rolling average, like every other amount.
+- For an older cost record that covers the whole namespace, an application's tab now counts the pods of its CronJob runs and Argo Rollouts as its own, instead of as other workloads in the namespace. A pod without a controller no longer counts as the application's just because it shares the name of one of its Deployments.
 
 ## [0.2.0] - 2026-11-05
 
