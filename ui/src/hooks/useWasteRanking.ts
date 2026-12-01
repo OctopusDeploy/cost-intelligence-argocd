@@ -14,7 +14,7 @@ const REFRESH_MS = 30_000;
 
 const errorMessage = (err: unknown) => {
   if (err instanceof ApplicationListError) return err.message;
-  return `Couldn't load the ranking (${err instanceof Error ? err.message : 'unknown error'}).`;
+  return `Could not load the ranking (${err instanceof Error ? err.message : 'unknown error'}).`;
 };
 
 // useWasteRanking loads the cluster's applications ranked by idle spend while enabled, and refreshes

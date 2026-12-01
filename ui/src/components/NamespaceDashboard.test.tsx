@@ -140,7 +140,7 @@ describe('NamespaceDashboard', () => {
     render(<NamespaceDashboard />);
 
     expect(stat('Cluster monthly cost')).toEqual({ value: '$2,883.60', detail: '2 namespaces · 3 apps' });
-    expect(stat('Control plane fee')).toEqual({ value: 'Not available', detail: "OpenCost didn't return cluster assets" });
+    expect(stat('Control plane fee')).toEqual({ value: 'Not available', detail: 'OpenCost did not return cluster assets' });
     expect(stat('Pricing').value).toBe('Estimated');
   });
 

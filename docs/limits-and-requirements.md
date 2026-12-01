@@ -1,6 +1,6 @@
 # Limits and requirements
 
-What Cost Intelligence for Argo CD runs on and what it doesn't do, to check before you install it. To install it, see [Installation](installation.md); for how it works inside, see [Architecture](architecture.md).
+What Cost Intelligence for Argo CD runs on and what it does not do, to check before you install it. To install it, see [Installation](installation.md); for how it works inside, see [Architecture](architecture.md).
 
 ## Compatibility
 
@@ -13,7 +13,7 @@ What Cost Intelligence for Argo CD runs on and what it doesn't do, to check befo
 | PostgreSQL | The bundled `postgres:15-alpine`, or an external instance | 15 |
 | Vertical Pod Autoscaler (optional) | A recommender serving `autoscaling.k8s.io/v1` | VPA 1.7.1, Goldilocks 4.16.2 |
 
-"Supported" means the versions the plugin is built for. "Last tested with" is the version we last ran it against. The UI runs on the React that Argo CD provides (16.14 on Argo CD 3.4, 19 on 3.5 and 3.6), so it only uses APIs that React 16.14 and 19 both have. Other versions may work too. If you try one, please tell us how it went.
+"Supported" means the versions the plugin is built for. "Last tested with" is the most recent version it was tested against. The UI runs on the React that Argo CD provides (16.14 on Argo CD 3.4, 19 on 3.5 and 3.6), so it only uses APIs that React 16.14 and 19 both have. Other versions may work too. If you try one, please tell us how it went.
 
 Both setups in [Step 3 of Install when Git manages Argo CD](gitops-install.md#step-3-change-argo-cd) were checked against Argo CD v3.5.5 and version 10.10.5 of the `argo-cd` Helm chart. The Helm chart setup was also checked against Argo CD v3.6.0-rc4, using version 10.11.1 of the chart with `global.image.tag` set to `v3.6.0-rc4`.
 
@@ -27,19 +27,19 @@ OpenCost measures only the cluster it runs in, so only the applications Argo CD 
 
 The cluster is matched by name: an application that targets this cluster by its API server URL, or by a renamed in-cluster entry, is treated as being on another cluster.
 
-Cost already stored for such an application, from before it moved or from an earlier version, stays unless you turn on [`costIntelligence.pruneRemoteCost`](configuration.md#backend), which deletes it and can't be undone.
+Cost already stored for such an application, from before it moved or from an earlier version, stays unless you turn on [`costIntelligence.pruneRemoteCost`](configuration.md#backend), which deletes it and cannot be undone.
 
 ### Costs cover the last 24 hours
 
-Each measurement covers the 24 hours before it, so a sync shows in full a day later. An application younger than a day is projected from the hours it has run, which is less reliable the shorter that is, and it isn't measured until OpenCost has 5 minutes of data for it. See [Measurements](how-costs-are-measured.md#measurements).
+Each measurement covers the 24 hours before it, so a sync shows in full a day later. An application younger than a day is projected from the hours it has run, which is less reliable the shorter that is, and it is not measured until OpenCost has 5 minutes of data for it. See [Measurements](how-costs-are-measured.md#measurements).
 
 ### An application is measured when it syncs
 
-Cost is measured after each successful sync, not on a schedule. When OpenCost has no data yet, the service tries again for 15 minutes. A sync whose webhook is lost, or that OpenCost fails to answer, isn't measured: the application keeps its previous measurement until it syncs again. One that has never been measured is measured when the service starts, unless [`costIntelligence.backfillConcurrency`](configuration.md#backend) is `0`.
+Cost is measured after each successful sync, not on a schedule. When OpenCost has no data yet, the service tries again for 15 minutes. A sync whose webhook is lost, or that OpenCost fails to answer, is not measured: the application keeps its previous measurement until it syncs again. One that has never been measured is measured when the service starts, unless [`costIntelligence.backfillConcurrency`](configuration.md#backend) is `0`.
 
 Daily history and the Prometheus metrics, when they are on, read OpenCost on their own schedule, so cost over time keeps being recorded.
 
-### Past costs can't be measured again
+### Past costs cannot be measured again
 
 Sending the webhook again measures the 24 hours up to now, not the ones after the original sync. Daily history starts with the days OpenCost still has when the service first records an application, so history from before the install goes back only as far as OpenCost's Prometheus retention.
 
@@ -49,8 +49,8 @@ Figures cover the application's own pods only when the notifications template se
 
 ### Cloud service costs come from CI
 
-OpenCost can't see cloud services such as RDS or S3. Their cost appears only when your CI pipeline pushes an [Infracost estimate](installation.md#optional-cloud-service-costs), and the service can't tell whether it is current: the tab warns once an estimate is 7 days old.
+OpenCost cannot see cloud services such as RDS or S3. Their cost appears only when your CI pipeline pushes an [Infracost estimate](installation.md#optional-cloud-service-costs), and the service cannot tell whether it is current: the tab warns once an estimate is 7 days old.
 
 ### Nothing backs up the database
 
-The chart doesn't back up PostgreSQL. Use your platform's backup tooling or `pg_dump`, with the names in [Database](operations.md#database).
+The chart does not back up PostgreSQL. Use your platform's backup tooling or `pg_dump`, with the names in [Database](operations.md#database).

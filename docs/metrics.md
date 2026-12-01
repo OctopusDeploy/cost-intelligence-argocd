@@ -15,7 +15,7 @@ Every 5 minutes (`metrics.exporter.interval`), the exporter:
 2. asks OpenCost for the cost of each namespace their workloads run in, **over the last hour**, one query per namespace;
 3. attributes the pods to Applications by the workloads that own them (the same rule as the Cost Intelligence tab: a CronJob's Jobs and a Rollout's ReplicaSets count under their parent).
 
-Scrapes are served from the last refresh, so scraping is cheap and puts no load on OpenCost.
+Scrapes are served from the last refresh, so scraping uses few resources and puts no load on OpenCost.
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
@@ -32,7 +32,7 @@ Each refresh replaces the series. An Application that has no workloads (only Con
 
 An Application that deploys to another cluster has no cost or `workload_info` series, because OpenCost measures only the cluster it runs in ([why](limits-and-requirements.md#only-this-cluster-is-measured)). Its cloud estimates come from CI, not OpenCost, so `application_estimated_hourly_cost` still has them. `exporter_remote_applications` counts these Applications.
 
-These metrics won't match the Cost Intelligence tab. The tab projects a 30-day month (720 hours) from the last 24 hours at each sync, while these are always the last hour, so they follow scaling, restarts and spot price changes as they happen.
+These metrics will not match the Cost Intelligence tab. The tab projects a 30-day month (720 hours) from the last 24 hours at each sync, while these are always the last hour, so they follow scaling, restarts and spot price changes as they happen.
 
 The metrics only cover the Application's own pods. Namespace and cluster totals, including pods no Application manages, idle node capacity and shared costs, are for OpenCost to report. Adding the metrics up gives the cost Argo CD Applications are responsible for, not your bill.
 
@@ -120,7 +120,7 @@ sum by (app_namespace, app_name) (
 
 ## Recording rules and alerts
 
-[`helm/files/prometheus-rules.yaml`](../helm/files/prometheus-rules.yaml) holds one recording rule and some starter alerts. With the Prometheus Operator, `metrics.prometheusRule.enabled=true` installs them as a PrometheusRule. Otherwise add the file to your Prometheus `rule_files`. They're tested with `promtool` ([`test/prometheus/`](../test/prometheus/)).
+[`helm/files/prometheus-rules.yaml`](../helm/files/prometheus-rules.yaml) holds one recording rule and some starter alerts. With the Prometheus Operator, `metrics.prometheusRule.enabled=true` installs them as a PrometheusRule. Otherwise add the file to your Prometheus `rule_files`. They are tested with `promtool` ([`test/prometheus/`](../test/prometheus/)).
 
 | Rule | When |
 |---|---|
@@ -137,7 +137,7 @@ sum by (app_namespace, app_name) (
 
 The thresholds are starting points. The cost alert compares with the recording rule's own history, so it needs the rule to have run for a week before it is reliable. To tune them, copy the file and set `metrics.prometheusRule.enabled=false`.
 
-There's no metric for "cost change since the last sync" or "anomaly". Prometheus works them out from the cost series it already has, as `ArgoCDApplicationCostIncrease` does.
+There is no metric for "cost change since the last sync" or "anomaly". Prometheus works them out from the cost series it already has, as `ArgoCDApplicationCostIncrease` does.
 
 ## Scraping
 
@@ -162,13 +162,13 @@ The labels are the ones your Prometheus selects ServiceMonitors and PrometheusRu
 
 ### Labels the scrape adds
 
-Both ways of scraping add labels the exporter doesn't set: `job`, `instance` and `pod`, plus the pod's own labels with the `kubernetes-pods` job (and `node` in recent versions of its chart), or `service`, `endpoint` and `container` with a ServiceMonitor. The recording rule and the example queries aggregate them away, and the cost alert reads only the recording rule. Do the same in your own queries and dashboards rather than keeping `pod` or `instance`: each new exporter pod, after an upgrade or when Kubernetes moves it, starts new series.
+Both ways of scraping add labels the exporter does not set: `job`, `instance` and `pod`, plus the pod's own labels with the `kubernetes-pods` job (and `node` in recent versions of its chart), or `service`, `endpoint` and `container` with a ServiceMonitor. The recording rule and the example queries aggregate them away, and the cost alert reads only the recording rule. Do the same in your own queries and dashboards rather than keeping `pod` or `instance`: each new exporter pod, after an upgrade or when Kubernetes moves it, starts new series.
 
-When the exporter pod goes away, Prometheus marks its series stale, so they aren't added to the new pod's. If Prometheus misses that, for example while it is restarting itself, the old series stay visible for the query lookback (five minutes by default) and a sum counts each Application twice in that window. `ArgoCDApplicationCostIncrease` waits two hours before it fires, so it isn't affected.
+When the exporter pod goes away, Prometheus marks its series stale, so they are not added to the new pod's. If Prometheus misses that, for example while it is restarting itself, the old series stay visible for the query lookback (five minutes by default) and a sum counts each Application twice in that window. `ArgoCDApplicationCostIncrease` waits two hours before it fires, so it is not affected.
 
 ## Security
 
-Anyone who can query your Prometheus sees every Application's cost. Argo CD's RBAC doesn't apply there. If that matters, restrict who may query Prometheus or Grafana, or turn the exporter off (`metrics.exporter.enabled=false`).
+Anyone who can query your Prometheus sees every Application's cost. Argo CD's RBAC does not apply there. If that matters, restrict who may query Prometheus or Grafana, or turn the exporter off (`metrics.exporter.enabled=false`).
 
 The metrics port is the only port Prometheus may reach. The API trusts the `Argocd-Application-Name` header Argo CD's proxy sets, so anything that can reach the API port can read any application's costs ([why](operations.md#networkpolicy)). The chart's NetworkPolicy therefore admits Prometheus to the metrics port only, from `metrics.allowedFrom`, by default any pod in the `monitoring` namespace. Set it to your Prometheus's namespace or pods:
 
@@ -183,7 +183,7 @@ metrics:
           app.kubernetes.io/name: prometheus
 ```
 
-The list replaces the default, so it must name every Prometheus that scrapes these pods. One it doesn't name gets no answer on the metrics port: its scrapes usually time out (`context deadline exceeded`), every Cost Intelligence target shows as down, and, if you load the chart's alert rules, `CostIntelligenceExporterAbsent` fires. Kubernetes sets the `kubernetes.io/metadata.name` label on every namespace, so a namespace selector on it needs no labels of your own. Leave out `podSelector` to admit every pod in the namespace.
+The list replaces the default, so it must name every Prometheus that scrapes these pods. One it does not name gets no answer on the metrics port: its scrapes usually time out (`context deadline exceeded`), every Cost Intelligence target shows as down, and, if you load the chart's alert rules, `CostIntelligenceExporterAbsent` fires. Kubernetes sets the `kubernetes.io/metadata.name` label on every namespace, so a namespace selector on it needs no labels of your own. Leave out `podSelector` to admit every pod in the namespace.
 
 With an empty list, nothing may reach the metrics port. `/metrics` holds no secrets and needs no authentication; it carries no pod names, labels or annotations.
 

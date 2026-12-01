@@ -426,7 +426,7 @@ describe('CostActual', () => {
     expect(within(card).getByRole('heading').textContent).toBe('Lower the CPU request of simple-deployment');
     expect(card.textContent).toContain('It requests 1.00 cores and uses 0.40 cores on average.');
     expect(card.textContent).toContain('Requesting 500m would save about $163/mo.');
-    expect(card.textContent).toContain("Peak CPU isn't collected");
+    expect(card.textContent).toContain('Peak CPU is not collected');
 
     fireEvent.click(within(card).getByRole('button', { name: 'View resources' }));
     expect(onShowResources).toHaveBeenCalledTimes(1);
