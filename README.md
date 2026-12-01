@@ -5,7 +5,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/OctopusDeploy/cost-intelligence-argocd?include_prereleases)](https://github.com/OctopusDeploy/cost-intelligence-argocd/releases)
 
-Cost Intelligence for Argo CD shows what each Argo CD application actually costs, in a **Cost Intelligence** tab inside the Argo CD UI. After every successful sync it asks [OpenCost](https://www.opencost.io) what the application's pods cost and keeps the result, so application owners see their cost where they already work. You need Argo CD and OpenCost running in the same cluster, and only the applications Argo CD deploys to that cluster are measured. If Argo CD also manages other clusters, the tab of an application deployed there says it isn't measured ([Limits and requirements](docs/limits-and-requirements.md#only-this-cluster-is-measured)).
+Cost Intelligence for Argo CD shows what each Argo CD application actually costs, in a **Cost Intelligence** tab inside the Argo CD UI. After every successful sync it asks [OpenCost](https://www.opencost.io) what the application's pods cost and keeps the result, so application owners see their cost where they already work. You need Argo CD and OpenCost running in the same cluster, and only the applications Argo CD deploys to that cluster are measured. If Argo CD also manages other clusters, the tab of an application deployed there says it is not measured ([Limits and requirements](docs/limits-and-requirements.md#only-this-cluster-is-measured)).
 
 ![Actual costs: monthly cost, change since the last sync, rightsizing advice, cost breakdown and resource efficiency](docs/images/actual-costs.webp)
 
@@ -15,9 +15,9 @@ To see the plugin before you install it, `scripts/demo.sh up` creates a local k3
 
 ## Quick start
 
-Requires Argo CD 3.4, 3.5 or 3.6 on a Kubernetes version it supports, OpenCost 1.121.1+ and Helm 3.8+ ([Limits and requirements](docs/limits-and-requirements.md)). If you don't have OpenCost yet, start with [Install OpenCost first](docs/installation.md#install-opencost-first).
+Requires Argo CD 3.4, 3.5 or 3.6 on a Kubernetes version it supports, OpenCost 1.121.1+ and Helm 3.8+ ([Limits and requirements](docs/limits-and-requirements.md)). If you do not have OpenCost yet, start with [Install OpenCost first](docs/installation.md#install-opencost-first).
 
-<!-- The release workflow fails a release tag that doesn't match the --version below. -->
+<!-- The release workflow fails a release tag that does not match the --version below. -->
 ```bash
 helm install cost-intelligence-argocd \
   oci://ghcr.io/octopusdeploy/charts/cost-intelligence-argocd \
@@ -42,7 +42,7 @@ Next: the [installation guide](docs/installation.md) for the OpenCost URL, clust
 - **Trends:** a daily cost history of up to a year, a forecast and anomaly notices. The history is kept in PostgreSQL, so it outlives OpenCost's Prometheus retention.
 - **Namespaces, idle spend, chargeback and cluster overhead:** a system-level page with the cost per namespace, the applications ranked by idle spend, the cost per Kubernetes label, and the control-plane fee, for the people you choose ([Choose your settings](docs/installation.md#choose-your-settings)).
 - **Rightsizing, optional:** request suggestions from the [Vertical Pod Autoscaler](https://github.com/kubernetes/autoscaler/tree/master/vertical-pod-autoscaler) or [Goldilocks](https://goldilocks.docs.fairwinds.com/), priced with OpenCost ([Optional: rightsizing](docs/installation.md#optional-rightsizing)).
-- **Cloud service costs, optional:** [Infracost](https://www.infracost.io/) estimates for RDS, S3 and other services OpenCost can't see, pushed from CI and shown next to the Kubernetes cost ([Optional: cloud service costs](docs/installation.md#optional-cloud-service-costs)).
+- **Cloud service costs, optional:** [Infracost](https://www.infracost.io/) estimates for RDS, S3 and other services OpenCost cannot see, pushed from CI and shown next to the Kubernetes cost ([Optional: cloud service costs](docs/installation.md#optional-cloud-service-costs)).
 - **Prometheus metrics, optional:** the cost of each Application per hour, labelled to join with `argocd_app_info`, plus recording rules and alerts ([Prometheus metrics](docs/metrics.md)).
 
 <details markdown="1">
@@ -56,7 +56,7 @@ The system page, for people who can see cluster-wide costs:
 
 ![Namespaces: cost, idle spend and efficiency per namespace](docs/images/namespaces.webp)
 
-![Idle spend: applications ranked by the requested CPU and memory their pods didn't use](docs/images/idle-spend.webp)
+![Idle spend: applications ranked by the requested CPU and memory their pods did not use](docs/images/idle-spend.webp)
 
 ![Chargeback: cost grouped by a Kubernetes label](docs/images/chargeback.webp)
 
@@ -72,7 +72,7 @@ The OpenCost UI covers the whole cluster. It breaks cost down by Kubernetes obje
 
 Cost Intelligence for Argo CD works per Argo CD application. It counts only the controllers Argo CD manages for the application and measures it again at every sync, so the tab shows how much the last sync changed the cost. It also stores the cost of each day in PostgreSQL, for 400 days by default, so the history outlives OpenCost's own retention.
 
-Your Argo CD RBAC configuration controls who can see an application's cost and the cluster-wide page, and people sign in with the Argo CD login they already have. The optional Prometheus metrics are the exception, as anyone who can query that Prometheus sees every application's cost. The OpenCost UI doesn't come with a login of its own, so who can open it depends on how you expose it, for example with a port-forward or an ingress.
+Your Argo CD RBAC configuration controls who can see an application's cost and the cluster-wide page, and people sign in with the Argo CD login they already have. The optional Prometheus metrics are the exception, as anyone who can query that Prometheus sees every application's cost. The OpenCost UI does not come with a login of its own, so who can open it depends on how you expose it, for example with a port-forward or an ingress.
 
 ## Documentation
 
@@ -81,7 +81,7 @@ The guides are also published at [cost-intelligence-argocd.readthedocs.io](https
 | I want to... | Read |
 |---|---|
 | Understand the figures on the Cost Intelligence tab | [How costs are measured](docs/how-costs-are-measured.md) |
-| Check what it runs on and what it doesn't do | [Limits and requirements](docs/limits-and-requirements.md) |
+| Check what it runs on and what it does not do | [Limits and requirements](docs/limits-and-requirements.md) |
 | Try it on a laptop with made-up costs | [Try it on a laptop](docs/demo.md) |
 | Install the plugin, upgrade it or remove it | [Installation](docs/installation.md) |
 | Install it when Git manages Argo CD | [Install when Git manages Argo CD](docs/gitops-install.md) |

@@ -9,6 +9,14 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - A laptop demo: `scripts/demo.sh up` (or `make demo`) creates a local k3d cluster with Argo CD, a mock OpenCost, the published chart and three sample applications, and `scripts/demo.sh down` removes it. Every cost in it is made up. See [Try it on a laptop](docs/demo.md).
 - Steps to install OpenCost on a cluster that doesn't have it, with or without Prometheus, at the address the chart expects. See [Install OpenCost first](docs/installation.md#install-opencost-first).
 
+### Added
+
+- Steps to install OpenCost on a cluster that doesn't have it, with or without Prometheus, at the address the chart expects. See [Install OpenCost first](docs/installation.md#install-opencost-first).
+- Pods of operator-generated workloads are attributed to the custom resource Argo CD lists, by the pod's labels: a list of built-in owner labels (ClickHouse, CloudNativePG, Strimzi, Elastic, OpenTelemetry operator, the `app`/`app.kubernetes.io/*`/`release` labels) and `OWNER_LABELS` (Helm `costIntelligence.ownerLabels`) for others. Pods of any resource kind are matched, not an allowlist; `NON_OWNER_KINDS` (`costIntelligence.nonOwnerKinds`) names kinds that never own pods.
+- Pods with no controller (bare pods, such as GitLab Runner's CI job pods or Airflow's executor pods) are charged to the only Application deployed in their namespace when they carry one of `UNOWNED_POD_LABELS` (`costIntelligence.unownedPodLabels`). Off by default. With several Applications in the namespace they stay in the namespace's cost. Each pod is counted once.
+- Two Applications in one namespace never claim the same pod: a pod an owner label would give to an Application is left alone when another Application of the namespace owns it, by its controller or by a label too. A pod that only labels match, for several Applications, stays in the namespace. When the Application list can't be read, no owner label claims a pod until the next measurement, as one of the other Applications may own it.
+- Rightsizing lists workloads only (Deployments, StatefulSets, Rollouts, ...), plus any other kind a VPA targets, not the routes, gateways and KEDA objects an Application also lists.
+- `UNMANAGED_GROUP_LABELS` (`costIntelligence.unmanagedGroupLabels`, off by default) groups pods in the namespace view and in an application's pod list, so CI job pods read per team and project. Presentation only.
 ### Fixed
 
 - The namespace page now counts the pods of an application's CronJob runs and Argo Rollouts under the application, the same way the application's own cost is measured, instead of listing them as not managed by an Argo CD app.

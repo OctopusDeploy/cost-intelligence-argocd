@@ -9,7 +9,7 @@ The demo runs Cost Intelligence on your own machine with made-up costs. It needs
 
 The script creates a k3d cluster called `cost-intel-demo` and installs:
 
-- Argo CD v3.6.3, without Dex and the ApplicationSet controller, which the demo doesn't use;
+- Argo CD v3.6.3, without Dex and the ApplicationSet controller, which the demo does not use;
 - the mock OpenCost from the same release as the chart;
 - the published Cost Intelligence chart and images, version 0.2.0, not a local build;
 - three sample applications, all of them [podinfo](https://github.com/stefanprodan/podinfo): `demo-storefront` and `demo-checkout` share the `demo-shop` namespace, and `demo-reports` has `demo-reports` to itself.
@@ -20,7 +20,7 @@ The two applications in `demo-shop` show how the namespace's cost splits between
 
 You need Docker, [k3d](https://k3d.io) 5, kubectl and Helm 3.8 or later. Give Docker at least 4 GB of memory.
 
-It has been run on macOS on Apple silicon, where the cluster used about 1.7 GB of memory. Linux should work the same way, as the script uses only Bash, the four tools and `/dev/urandom`, but it hasn't been checked there, nor on Windows under WSL.
+It has been run on macOS on Apple silicon, where the cluster used about 1.7 GB of memory. Linux should work the same way, as the script uses only Bash, the four tools and `/dev/urandom`, but it has not been checked there, nor on Windows under WSL.
 
 ## Run it
 
@@ -56,20 +56,20 @@ Each sample application's tab shows a monthly cost projected from the few minute
 
 The **Namespaces** page lists `demo-shop` and `demo-reports`. The cost of `demo-shop` splits between `demo-storefront` and `demo-checkout`, measured from the pods each one runs.
 
-## What it doesn't show
+## What it does not show
 
-Some parts of the plugin need things the demo doesn't have:
+Some parts of the plugin need things the demo does not have:
 
-- **Rightsizing.** It needs the Vertical Pod Autoscaler, which the demo doesn't install.
+- **Rightsizing.** It needs the Vertical Pod Autoscaler, which the demo does not install.
 - **Cloud service costs.** They come from an Infracost estimate in Git, and the sample applications have none.
 - **Change since the last sync.** The first cost of each application has no earlier measurement to compare with, so the tab shows none. Sync an application in Argo CD and its tab shows the change.
 
 ## Security
 
-- Argo CD listens on `127.0.0.1` only, over plain HTTP, so other machines on your network can't reach it.
+- Argo CD listens on `127.0.0.1` only, over plain HTTP, so other machines on your network cannot reach it.
 - The cluster's API also listens on `127.0.0.1` only. Its kubeconfig goes to `~/.kube/cost-intel-demo.yaml`; the script never changes your current kubectl context.
 - The script prints Argo CD's `admin` password in your terminal.
-- The demo is for trying the plugin. Don't put real workloads or secrets in it.
+- The demo is for trying the plugin. Do not put real workloads or secrets in it.
 
 ## Settings
 
@@ -100,4 +100,4 @@ scripts/demo.sh up
 scripts/demo.sh down
 ```
 
-`make demo-down` does the same. It deletes the k3d cluster and its kubeconfig file. If that file is missing or names any other cluster, it deletes nothing, so a cluster with the same name that isn't the demo stays. Nothing else on your machine changes.
+`make demo-down` does the same. It deletes the k3d cluster and its kubeconfig file. If that file is missing or names any other cluster, it deletes nothing, so a cluster with the same name that is not the demo stays. Nothing else on your machine changes.

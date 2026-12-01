@@ -74,11 +74,11 @@ export function presetRange(id: Exclude<RangeId, 'custom'>, today: string): DayR
 // customRangeError says why a custom range cannot be shown, or returns null when it can.
 export function customRangeError(range: DayRange, today: string): string | null {
   if (!DATE.test(range.from) || !DATE.test(range.to) || Number.isNaN(parse(range.from)) || Number.isNaN(parse(range.to))) {
-    return 'Pick both a start and an end date.';
+    return 'Select both a start and an end date.';
   }
   if (range.from > range.to) return 'The start must be on or before the end.';
   if (range.from > today) return 'The start cannot be in the future.';
-  if (spanDays(range) > MAX_RANGE_DAYS) return `Pick at most ${MAX_RANGE_DAYS} days.`;
+  if (spanDays(range) > MAX_RANGE_DAYS) return `Select at most ${MAX_RANGE_DAYS} days.`;
   return null;
 }
 

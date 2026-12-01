@@ -170,7 +170,7 @@ export const CostActual: React.FC<CostActualProps> = ({
         {efficiency ? (
           <EfficiencyCard efficiency={efficiency} namespace={shared?.namespace} />
         ) : (
-          <Notice>Efficiency metrics aren&apos;t available for this measurement.</Notice>
+          <Notice>Efficiency metrics are not available for this measurement.</Notice>
         )}
         {advice && threeColumns && advice('column')}
         {drivers && <ChangeDriversCard drivers={drivers} />}
