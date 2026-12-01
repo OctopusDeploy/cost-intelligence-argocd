@@ -83,6 +83,17 @@ All are optional environment variables:
 
 To look inside the cluster, pass the kubeconfig: `kubectl --kubeconfig ~/.kube/cost-intel-demo.yaml get pods -A`.
 
+## If the chart install fails
+
+A `403: denied` from `ghcr.io` while the script installs the chart means Docker or Helm holds an old login for `ghcr.io`. The chart is public, but Helm sends the stored login anyway, and GitHub rejects it. Log out, remove what the script created and start again:
+
+```bash
+docker logout ghcr.io
+helm registry logout ghcr.io
+scripts/demo.sh down
+scripts/demo.sh up
+```
+
 ## Remove it
 
 ```bash
