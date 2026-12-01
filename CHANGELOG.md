@@ -13,6 +13,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - Two Applications in one namespace never claim the same pod: a pod an owner label would give to an Application is left alone when another Application of the namespace owns it, by its controller or by a label too. A pod that only labels match, for several Applications, stays in the namespace. When the Application list can't be read, no owner label claims a pod until the next measurement, as one of the other Applications may own it.
 - Rightsizing lists workloads only (Deployments, StatefulSets, Rollouts, ...), plus any other kind a VPA targets, not the routes, gateways and KEDA objects an Application also lists.
 - `UNMANAGED_GROUP_LABELS` (`costIntelligence.unmanagedGroupLabels`, off by default) groups pods in the namespace view and in an application's pod list, so CI job pods read per team and project. Presentation only.
+- A monthly budget per application. Set the `cost-intelligence.octopus.com/monthly-budget` annotation on an Application to a plain number of dollars, and its Cost Intelligence tab compares the projected monthly cost with it, turns amber above 75% and red above 90%, and shows a banner once the cost is over.
 
 ### Fixed
 
