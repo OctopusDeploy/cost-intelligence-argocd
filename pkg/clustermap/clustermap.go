@@ -3,6 +3,7 @@ package clustermap
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -100,6 +101,14 @@ func Load(localID, path string) (*Map, error) {
 func (m *Map) WithDiscovery(d *Discovery) *Map {
 	m.discovery = d
 	return m
+}
+
+// StartDiscovery has the map read the backend's cluster names in the background until ctx is done. It
+// does nothing without discovery.
+func (m *Map) StartDiscovery(ctx context.Context) {
+	if m.discovery != nil {
+		go m.discovery.Run(ctx)
+	}
 }
 
 // Known are the cluster names the backend reports, none without discovery.

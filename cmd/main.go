@@ -174,6 +174,7 @@ func runAPI(cfg *config.Config, logger *log.Logger) {
 
 	background, stopBackground := context.WithCancel(context.Background())
 	defer stopBackground()
+	startDiscovery(background, measured)
 
 	// A sync whose namespace OpenCost has no data for yet, as for one the sync created, is measured
 	// again a few times rather than left without a cost until the application syncs again.
@@ -319,6 +320,7 @@ func runExporter(cfg *config.Config, logger *log.Logger) {
 	}
 
 	opencostClient := newOpenCostClient(cfg, metrics, logger)
+	scope := costScope(cfg, opencostClient, logger)
 	exp := exporter.New(
 		exporter.NewKubeApplicationLister(kubeClient),
 		exporter.NewOpenCostSource(opencostClient),
@@ -326,9 +328,10 @@ func runExporter(cfg *config.Config, logger *log.Logger) {
 		cfg.ExporterInterval,
 		logger,
 		registry,
-	).WithScope(costScope(cfg, opencostClient, logger))
+	).WithScope(scope)
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
+	startDiscovery(ctx, scope)
 	go exp.Run(ctx)
 
 	mux := http.NewServeMux()
@@ -379,6 +382,13 @@ func costScope(cfg *config.Config, client *opencost.Client, logger *log.Logger) 
 		clusters.WithDiscovery(clustermap.NewDiscovery(client.ListClusters, 10*time.Minute))
 	}
 	return clusters
+}
+
+// startDiscovery has a scope that learns the cost backend's clusters read them in the background.
+func startDiscovery(ctx context.Context, scope exporter.Scope) {
+	if clusters, ok := scope.(*clustermap.Map); ok {
+		clusters.StartDiscovery(ctx)
+	}
 }
 
 // newOpenCostClient creates the OpenCost client, timing its requests when metrics are on.
