@@ -1619,11 +1619,11 @@ func parseOrphanedPods(resp AllocationResponse) []models.OrphanedPod {
 				Namespace:      alloc.Properties.Namespace,
 				Controller:     alloc.Properties.Controller,
 				ControllerKind: alloc.Properties.ControllerKind,
+				Labels:         alloc.Properties.Labels,
 				CPUCost:        alloc.CPUCost * monthlyMultiplier,
 				RAMCost:        alloc.RAMCost * monthlyMultiplier,
 				StorageCost:    alloc.PVCost * monthlyMultiplier,
 				TotalCost:      alloc.componentCost() * monthlyMultiplier,
-				Labels:         alloc.Properties.Labels,
 			})
 		}
 	}

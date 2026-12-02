@@ -41,7 +41,7 @@ make lint               # every linter: Go, UI, Helm, Prometheus rules, workflow
 
 cd ui
 npm ci
-npm run lint && npm run typecheck && npm test && npm run build
+npm run lint && npm run knip && npm run duplicates && npm run typecheck && npm test && npm run build
 ```
 
 To run one Go test, use `go test -run TestName ./pkg/server/...`.
@@ -56,7 +56,7 @@ The linter is golangci-lint v2, configured in `.golangci.yaml`. It formats with 
 
 - Use `github.com/golang-jwt/jwt/v5`, `dario.cat/mergo` and the standard library's `errors`. The linter rejects jwt v4, `github.com/imdario/mergo` and `github.com/pkg/errors`.
 - When you alias an import, use the alias the linter expects: `appsv1`, `corev1`, `rbacv1`, `apierrors` and `metav1` for the Kubernetes packages, `stderrors` for the standard library's `errors`. The full list is under `importas` in `.golangci.yaml`.
-- `unparam` doesn't run on `_test.go` files.
+- `unparam` does not run on `_test.go` files.
 
 ## Running it in Argo CD
 
@@ -84,11 +84,11 @@ Follow the backend log while you reproduce the problem: `docker compose logs -f 
 |---|---|
 | `401` from `/on-sync` | The bearer token is missing or wrong. Locally it is `local-dev-webhook-secret`; in the cluster it is in the `cost-intelligence-argocd-webhook` Secret. |
 | `403` from an application route | The `Argocd-Application-Name` header is missing or names another application. Argo CD's proxy adds it; by hand, send `<namespace>:<name>`. |
-| `403` from a cluster-wide route outside a cluster | The service can't find the Application that installed it. Set `CLUSTER_SCOPE_APP` (for example `argocd:nginx`) in `docker-compose.yml`. |
-| `Sync failed or unknown state ... skipping` | The webhook's `syncResult` wasn't `Succeeded`. |
-| `failed to query OpenCost` | OpenCost, or the mock, can't be reached. |
-| `failed to save actual costs` | The database can't be reached. |
-| The namespace has a cost but the application shows zero | The webhook's `resources` don't own any pod OpenCost reports. Outside a cluster the mock only knows a fixed set of pods, such as those of the `nginx` Deployment in `default`. With a real OpenCost, check that Prometheus scrapes it; see [Costs show $0 or "no data"](operations.md#costs-show-0-or-no-data). |
+| `403` from a cluster-wide route outside a cluster | The service cannot find the Application that installed it. Set `CLUSTER_SCOPE_APP` (for example `argocd:nginx`) in `docker-compose.yml`. |
+| `Sync failed or unknown state ... skipping` | The webhook's `syncResult` was not `Succeeded`. |
+| `failed to query OpenCost` | OpenCost, or the mock, cannot be reached. |
+| `failed to save actual costs` | The database cannot be reached. |
+| The namespace has a cost but the application shows zero | The webhook's `resources` do not own any pod OpenCost reports. Outside a cluster the mock only knows a fixed set of pods, such as those of the `nginx` Deployment in `default`. With a real OpenCost, check that Prometheus scrapes it; see [Costs show $0 or "no data"](operations.md#costs-show-0-or-no-data). |
 | `OpenCost has no data for namespace ... yet` | OpenCost has less than five minutes of data for the namespace, or no cost for it yet, so nothing is recorded. The service measures it again after 1, 2, 4 and 8 minutes. |
 | A sync in Argo CD records nothing | Check that the chart's hook set up Notifications: `kubectl get cm argocd-notifications-cm -n argocd -o yaml` should list a `cost-intel` trigger and template. |
 
@@ -103,5 +103,5 @@ The pages under `docs/`, the README, `ROADMAP.md` and `SECURITY.md` are publishe
 When you write or change a page:
 
 - Keep to one idea per paragraph.
-- Link to a page by its title, or a section by its heading, never by the file name: write `[Configuration](configuration.md)`, not `[configuration.md](configuration.md)`. Files that aren't on the site, such as `CONTRIBUTING.md`, keep their names.
+- Link to a page by its title, or a section by its heading, never by the file name: write `[Configuration](configuration.md)`, not `[configuration.md](configuration.md)`. Files that are not on the site, such as `CONTRIBUTING.md`, keep their names.
 - Take screenshots in Argo CD's dark theme, on a local cluster with the mock OpenCost (see [Running it in Argo CD](#running-it-in-argo-cd)), and save them as WebP in `docs/images/`. Update the alt text with what the new screenshot shows.

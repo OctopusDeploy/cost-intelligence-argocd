@@ -47,11 +47,11 @@ describe('customRangeError', () => {
   it.each([
     [{ from: '2026-09-01', to: '2026-09-30' }, null],
     [{ from: '2026-09-01', to: '2026-10-31' }, null],
-    [{ from: '', to: '2026-09-30' }, 'Pick both a start and an end date.'],
-    [{ from: '2026-13-01', to: '2026-09-30' }, 'Pick both a start and an end date.'],
+    [{ from: '', to: '2026-09-30' }, 'Select both a start and an end date.'],
+    [{ from: '2026-13-01', to: '2026-09-30' }, 'Select both a start and an end date.'],
     [{ from: '2026-09-30', to: '2026-09-01' }, 'The start must be on or before the end.'],
     [{ from: '2026-10-04', to: '2026-10-10' }, 'The start cannot be in the future.'],
-    [{ from: '2025-10-03', to: '2026-10-03' }, 'Pick at most 365 days.'],
+    [{ from: '2025-10-03', to: '2026-10-03' }, 'Select at most 365 days.'],
   ])('%j → %s', (range, want) => {
     expect(customRangeError(range, TODAY)).toBe(want);
   });

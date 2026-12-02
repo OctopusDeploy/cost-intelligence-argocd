@@ -35,7 +35,7 @@ application works:
 {{- if and .Values.features.autoPatchArgoCd (dig "rbac" "grantAdmin" true .Values.argoCd) }}
 
 The install hook lets role:admin open the extension, with policy.cost-intel.csv
-in argocd-rbac-cm (if argocd-rbac-cm didn't exist yet, the hook skipped this and
+in argocd-rbac-cm (if argocd-rbac-cm did not exist yet, the hook skipped this and
 its log says so). Other roles need their own line in policy.csv, for example:
 
   p, role:platform, extensions, invoke, cost-intel, allow

@@ -3,7 +3,7 @@ const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
 
 // Cost data older than this is flagged as stale in the panel header.
-export const STALE_AFTER_DAYS = 7;
+const STALE_AFTER_DAYS = 7;
 
 const moneyFormatters = new Map<string, Intl.NumberFormat>();
 

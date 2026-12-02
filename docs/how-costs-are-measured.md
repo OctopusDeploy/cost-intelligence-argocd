@@ -29,7 +29,7 @@ A measurement stored by an earlier version, or sent by a notifications template 
 
 A pod belongs to the application whose workload owns it. Some pods have no owner Argo CD lists, and are attributed another way, so they are not left out of every application:
 
-- **Operator-created workloads.** Pods of a StatefulSet or Deployment an operator creates (a database or message broker, for example) belong to the custom resource that Argo CD lists, found through the pod's labels. The built-in labels cover the common operators; [`OWNER_LABELS`](configuration.md#backend) adds others, and [`NON_OWNER_KINDS`](configuration.md#backend) names listed kinds that never own pods. When several Applications share a namespace, a pod found through a label is never given to an Application if another one owns it too, so their costs never add up to more than the namespace. When the live Application list can't be read (it is not read at all without Argo CD access, where labels do claim), no label gives a pod to an Application until it can be.
+- **Operator-created workloads.** Pods of a StatefulSet or Deployment an operator creates (a database or message broker, for example) belong to the custom resource that Argo CD lists, found through the pod's labels. The built-in labels cover the common operators; [`OWNER_LABELS`](configuration.md#backend) adds others, and [`NON_OWNER_KINDS`](configuration.md#backend) names listed kinds that never own pods. When several Applications share a namespace, a pod found through a label is never given to an Application if another one owns it too, so their costs never add up to more than the namespace. When the live Application list cannot be read (it is not read at all without Argo CD access, where labels do claim), no label gives a pod to an Application until it can be.
 - **Bare pods.** A pod with no controller, such as a CI job pod created by GitLab Runner or Airflow's Kubernetes executor, is charged to the only application deployed in its namespace when it carries one of the [`UNOWNED_POD_LABELS`](configuration.md#backend). For example, `project.runner.gitlab.com/name` charges GitLab Runner's job pods to the application that deploys the runner. Nothing is attributed this way until you set a label. With several applications in the namespace, such a pod stays in the namespace's cost: each of them would claim it. Each pod is counted once, under one application.
 - **Kubecost** reports pods without a controller. They are matched to their Deployment, Rollout, StatefulSet, DaemonSet or Job by the shape of their name.
 
@@ -52,18 +52,24 @@ An application with thousands of short-lived pods, such as CI jobs, lists them g
 | Monthly cost | The application's Kubernetes cost per month, plus its [cloud services estimate](installation.md#optional-cloud-service-costs) when CI pushes one. |
 | This month | The calendar month (UTC), which is what the cloud bill covers: the large figure is the month projected, the detail what the application has cost so far. Both come from the [daily history](#trends), so pods that no longer exist count. Shown once there is history. |
 | Since last sync | The change in Kubernetes cost from the measurement at the previous sync. Empty for a measurement at install, which has no sync to compare with. |
-| Idle spend | The part of the monthly CPU and memory cost paid for requested capacity the pods didn't use: per pod, `cost x (request - usage) / request`, and nothing for a pod using at least its request. |
-| Pricing | Whether OpenCost prices resources with your cloud provider's prices (Real) or public list prices (Estimated). Unknown when the service can't ask OpenCost. |
+| Idle spend | The part of the monthly CPU and memory cost paid for requested capacity the pods did not use: per pod, `cost x (request - usage) / request`, and nothing for a pod using at least its request. |
+| Pricing | Whether OpenCost prices resources with your cloud provider's prices (Real) or public list prices (Estimated). Unknown when the service cannot ask OpenCost. |
 
 **Resource efficiency** compares the average and peak CPU and memory use with the requests. Average use below 50% of the request is over-provisioned, 50% to 80% moderate, 80% to 100% healthy, and above 100% is shown as above request. When peak use is above the request, pods may be throttled.
 
-**Cost breakdown** splits the monthly cost into CPU, memory, storage, network, cloud services, load balancer and GPU. Only resources with a cost are shown. Shared costs and the carbon footprint are listed below it and aren't part of the total.
+**Cost breakdown** splits the monthly cost into CPU, memory, storage, network, cloud services, load balancer and GPU. Only resources with a cost are shown. Shared costs and the carbon footprint are listed below it and are not part of the total.
 
-**What changed** explains the change since the previous sync per workload. It lists up to five changes of at least $1 a month or 2% of the cost. "Not tied to a pod" covers unmounted volumes and other costs OpenCost doesn't assign to a pod.
+**What changed** explains the change since the previous sync per workload. It lists up to five changes of at least $1 a month or 2% of the cost. "Not tied to a pod" covers unmounted volumes and other costs OpenCost does not assign to a pod.
 
 A **CPU request suggestion** appears when pods use less than half of their CPU request over a full day of data. It suggests a request 25% above the higher of average and peak use, rounded up to 50m, when that saves at least $1 a month. Where a Vertical Pod Autoscaler gives advice (see [Resources](#resources)), its advice is shown instead.
 
 **Cost warning** appears when the monthly Kubernetes cost is more than 30% above the average of the earlier measurements, up to 30 of them, and becomes a **Cost alert** above 100%. It needs at least 3 earlier measurements and flags increases only.
+
+**Budget** compares the monthly cost, including the cloud services estimate, with a monthly budget you set on the application. The cost is a projected month, not what has been spent so far. The row turns amber above 75% of the budget and red above 90%, and a banner appears once the cost is over it.
+
+To set a budget, add the `cost-intelligence.octopus.com/monthly-budget` annotation to the Application, in its manifest or with `kubectl annotate`. The value is a positive number of dollars per month with at most two decimals, such as `500` or `1250.50`. Anything else, such as `500 USD` or `1,000`, shows a note in place of the gauge.
+
+An application without the annotation shows no budget, and neither does a measurement that covers the whole namespace, because that is not the application's own cost.
 
 ## Resources
 
@@ -85,13 +91,13 @@ Ranges run from 30 days to a year, this month or last month, or a custom range o
 
 **Month-end forecast** is what the month has cost so far plus a straight-line trend of the last 30 days to the end of the month. It needs 7 complete days of data and shows when the range includes today.
 
-A day with no cost means OpenCost reported nothing for it: the application's pods weren't running, or OpenCost no longer had that day when it was first recorded.
+A day with no cost means OpenCost reported nothing for it: the application's pods were not running, or OpenCost no longer had that day when it was first recorded.
 
 Kubecost keeps hourly data for a few days, then one entry per day, then one per month. An entry covering more than a day is skipped and not stored as one day's cost, so the recorded history reaches back as far as Kubecost keeps daily data.
 
 **This month** (on Actual costs) is the calendar month in UTC. What it has cost so far is the sum of the recorded days from the 1st, today included. The month is projected as the days so far, plus today and the days left at the average daily cost of the last 7 complete days. A day with no cost counts as zero in that average, so a job that ran once in the week is a seventh of a day's cost, and it starts no earlier than the application's first recorded day. An application with no history shows no This month figure.
 
-<!-- The plugin links to this heading. Don't rename or move it without a redirect. -->
+<!-- The plugin links to this heading. Do not rename or move it without a redirect. -->
 ## Applications on another cluster
 
 OpenCost measures only the cluster it runs in, so an application that Argo CD deploys to another cluster has no costs. Its tab says "Deploys to another cluster" instead. Measuring it needs OpenCost and Cost Intelligence in that cluster.

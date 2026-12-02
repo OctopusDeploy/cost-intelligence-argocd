@@ -53,8 +53,13 @@ jobs:
             echo "::error file=README.md::The quick start installs chart version '${readme}', not ${VERSION}. Update it before tagging."
             exit 1
           fi
+          demo=$(sed -n 's/^CHART_VERSION=//p' scripts/demo.sh)
+          if [ "$demo" != "$VERSION" ]; then
+            echo "::error file=scripts/demo.sh::The laptop demo installs chart version '${demo}', not ${VERSION}. Update CHART_VERSION before tagging."
+            exit 1
+          fi
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -93,7 +98,7 @@ jobs:
           # A re-run of all jobs keeps the run's artifacts.
           overwrite: true
 
-      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e  # v5.1.0
 
       - name: Helm lint
         run: helm lint ./helm --set postgres.auth.password=ci-test
@@ -119,7 +124,7 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
       - name: Log in to GHCR
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6  # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -178,7 +183,7 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
       - name: Log in to GHCR
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6  # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -228,7 +233,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e  # v5.1.0
 
       # Strip leading 'v' — Helm chart versions are plain semver (0.1.0 not v0.1.0)
       - name: Extract chart version
@@ -246,7 +251,7 @@ jobs:
             --version "${{ steps.version.outputs.tag }}" \
             --app-version "${{ steps.version.outputs.tag }}"
 
-      - uses: oras-project/setup-oras@5e2f2482b30b0cb3e14e67f89a80c88c659a7c63  # v2.0.3
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128  # v2.0.4
 
       # Artifact Hub reads artifacthub-repo.yml from this tag of the chart's repository,
       # not from git; it holds the repository ID that makes us its verified publisher.
@@ -289,7 +294,7 @@ jobs:
           path: dist
 
       - name: Create Release
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64  # v3.0.3
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3  # v3.0.4
         with:
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}

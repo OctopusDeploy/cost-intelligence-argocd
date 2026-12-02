@@ -1,5 +1,5 @@
 .PHONY: help build run test test-integration test-opencost clean docker-build docker-build-ui docker-push \
-        deploy-local deploy-local-down deploy-k8s helm-deploy helm-deploy-real helm-undeploy \
+        deploy-local deploy-local-down deploy-k8s helm-deploy helm-deploy-real helm-undeploy demo demo-down \
         lint lint-go lint-ui lint-helm lint-prometheus lint-actions lint-manifests lint-dockerfile \
         lint-shell lint-mock lint-notifications sync-mock ui-extension docs docs-serve
 
@@ -47,11 +47,13 @@ help:
 	@echo "  make helm-deploy      - Build images, import into k3d, deploy with mock OpenCost"
 	@echo "  make helm-deploy-real - Build images, import into k3d, deploy with real OpenCost + Prometheus"
 	@echo "  make helm-undeploy    - Uninstall Helm release and clean up (mock or real)"
+	@echo "  make demo             - Laptop demo: own k3d cluster, Argo CD, mock OpenCost, published chart"
+	@echo "  make demo-down        - Delete the laptop demo cluster"
 	@echo "  make logs            - View service logs"
 	@echo "  make fmt             - Format code"
 	@echo "  make lint            - Run every linter below"
 	@echo "  make lint-go         - golangci-lint"
-	@echo "  make lint-ui         - ESLint and type check for the UI plugin"
+	@echo "  make lint-ui         - ESLint, knip, duplicate check and type check for the UI plugin"
 	@echo "  make lint-helm       - helm lint"
 	@echo "  make lint-prometheus - promtool check and test of the alert rules"
 	@echo "  make lint-actions    - actionlint for .github/workflows"
@@ -273,6 +275,13 @@ helm-undeploy:
 	kubectl delete namespace $(OPENCOST_NS) --ignore-not-found 2>/dev/null || true
 	@echo "Undeploy complete."
 
+# The laptop demo (docs/demo.md). It installs the published chart, not a local build.
+demo:
+	scripts/demo.sh up
+
+demo-down:
+	scripts/demo.sh down
+
 logs:
 	@echo "Viewing logs..."
 	@if [ -n "$(POD)" ]; then \
@@ -294,7 +303,7 @@ lint-go:
 
 lint-ui:
 	@echo "Linting the UI..."
-	cd ui && npm run lint && npm run typecheck
+	cd ui && npm run lint && npm run knip && npm run duplicates && npm run typecheck
 
 lint-helm:
 	@echo "Linting the Helm chart..."

@@ -62,7 +62,7 @@ describe('useWasteRanking', () => {
     vi.mocked(fetchWasteRanking).mockRejectedValue(new Error('500: failed to list cost records'));
     await act(() => result.current.reload());
 
-    expect(result.current.error).toBe("Couldn't load the ranking (500: failed to list cost records).");
+    expect(result.current.error).toBe('Could not load the ranking (500: failed to list cost records).');
   });
 
   it('stops refreshing once the page is closed', async () => {

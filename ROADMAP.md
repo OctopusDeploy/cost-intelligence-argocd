@@ -4,7 +4,7 @@ What we plan to build next, grouped by theme. There are no dates. The order chan
 
 ## Next up
 
-1. Budgets per application: set a monthly budget for an application and see on its cost tab how much of it is spent, with a warning as it gets close and a banner once it is over.
+1. Budgets per application: set a monthly budget for an application and see on its cost tab how the projected monthly cost compares with it, with a warning as it gets close and a banner once it is over.
 2. Storage cost per volume: each PersistentVolumeClaim with its storage class, how much of it is used and what it costs, so oversized or expensive volumes stand out.
 3. Cost impact of a sync: how much a sync changed the estimated cost of an application's cloud services, from the Infracost estimate for the commit it deployed.
 
@@ -17,7 +17,7 @@ Answers worked out from the cost the service already stores, with no model and n
 - cost at night and over weekends, for workloads that could scale down
 - anomalies that weigh efficiency as well as cost
 - how much an application's cost varies, its cost per replica, and when one controller accounts for most of it
-- the kind of waste an application has, such as requests far above use, or a workload that sits idle
+- the kind of unused capacity an application has, such as requests far above use, or a workload that sits idle
 - how long until an application passes its budget
 - patterns worth a security look, such as CPU and network cost rising together the way crypto mining does, or a workload never seen before
 - what-if estimates for more or fewer replicas and for spot nodes
@@ -25,7 +25,7 @@ Answers worked out from the cost the service already stores, with no model and n
 
 ## More from OpenCost
 
-Data OpenCost already offers that the plugin doesn't use yet:
+Data OpenCost already offers that the plugin does not use yet:
 
 - applications that deploy to more than one namespace, and CronJob runs grouped under their CronJob
 - GPU efficiency and idle GPUs
@@ -73,4 +73,4 @@ Opt-in and off by default. The plugin stays fully useful without a model, and a 
 
 ## Ideas and feedback
 
-Share an idea, or upvote one you need too, in the [Ideas](https://github.com/OctopusDeploy/cost-intelligence-argocd/discussions/categories/ideas) category of GitHub Discussions. If you'd like to build something on this list, open an issue first so we can agree on the approach, as [CONTRIBUTING.md](CONTRIBUTING.md) describes.
+Share an idea, or upvote one you need too, in the [Ideas](https://github.com/OctopusDeploy/cost-intelligence-argocd/discussions/categories/ideas) category of GitHub Discussions. If you would like to build something on this list, open an issue first so we can agree on the approach, as [CONTRIBUTING.md](CONTRIBUTING.md) describes.

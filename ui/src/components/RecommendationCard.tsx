@@ -45,7 +45,7 @@ export const RecommendationCard: React.FC<Props> = ({
   }
   const basis =
     peakCores === null
-      ? "Peak CPU isn't collected, so check peaks before lowering the request."
+      ? 'Peak CPU is not collected, so check peaks before lowering the request.'
       : `This leaves 25% headroom over the peak of ${formatCores(peakCores)}.`;
 
   return (

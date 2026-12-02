@@ -28,7 +28,7 @@ func (s *CostAPIServer) handleGetWaste(w http.ResponseWriter, r *http.Request) {
 	if s.applications != nil {
 		apps, err := s.applications.List(ctx)
 		if err != nil {
-			s.logger.Printf("Error listing Argo CD Applications for the waste ranking: %v\n", err)
+			s.logger.Printf("Error listing Argo CD Applications for the idle spend ranking: %v\n", err)
 			render.Status(r, http.StatusServiceUnavailable)
 			render.JSON(w, r, map[string]string{"error": "failed to list Argo CD applications"})
 			return

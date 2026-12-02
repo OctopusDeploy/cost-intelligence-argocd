@@ -10,7 +10,7 @@ helm show values oci://ghcr.io/octopusdeploy/charts/cost-intelligence-argocd --v
 
 ## Helm values
 
-Set values with `--set key=value` or with a values file (`-f`). If the file holds a password, keep it out of version control. The chart checks the type of each value: a value of the wrong type, such as a word for a port, stops `helm install` and `helm template` (which Argo CD runs) with an error naming the key. Keys it doesn't know are ignored.
+Set values with `--set key=value` or with a values file (`-f`). If the file holds a password, keep it out of version control. The chart checks the type of each value: a value of the wrong type, such as a word for a port, stops `helm install` and `helm template` (which Argo CD runs) with an error naming the key. Keys it does not know are ignored.
 
 ### Common settings
 
@@ -24,7 +24,7 @@ Set values with `--set key=value` or with a values file (`-f`). If the file hold
 | `argoCd.namespace` | `argocd` | The namespace Argo CD runs in. The hook patches resources there. |
 | `namespace.name` | `cost-intelligence` | The namespace for every chart resource. `helm --namespace` must match it. |
 | `namespace.create` | `true` | Create that namespace. Set it to `false` when Helm (`--create-namespace`) or you create it first. With `true`, an existing namespace makes the install fail. |
-| `networkPolicy.enabled` | `true` | Deploy the NetworkPolicies. Set it to `false` on CNIs that don't enforce them, such as Flannel on its own. k3s and k3d do enforce them, unless k3s was started with `--disable-network-policy`. |
+| `networkPolicy.enabled` | `true` | Deploy the NetworkPolicies. Set it to `false` on CNIs that do not enforce them, such as Flannel on its own. k3s and k3d do enforce them, unless k3s was started with `--disable-network-policy`. |
 
 ### Credentials
 
@@ -49,9 +49,9 @@ Set values with `--set key=value` or with a values file (`-f`). If the file hold
 | `postgres.persistence.size` | `20Gi` | Size of the PVC `postgres-pvc`. A PVC can only grow, and only if its StorageClass allows expansion. A smaller value makes the upgrade fail. |
 | `postgres.persistence.storageClassName` | `""` | Empty means the cluster default. |
 | `postgres.resources` | 100m / 256Mi requested, 500m / 1Gi limit | |
-| `postgres.podSecurityContext` / `.containerSecurityContext` | `fsGroup` 999, no privilege escalation | PostgreSQL starts as root and switches to uid 999, and writes to its root filesystem, so it can't use the backend's contexts. |
+| `postgres.podSecurityContext` / `.containerSecurityContext` | `fsGroup` 999, no privilege escalation | PostgreSQL starts as root and switches to uid 999, and writes to its root filesystem, so it cannot use the backend's contexts. |
 
-The chart can't keep the PVC on uninstall, and it has no switch to run without one.
+The chart cannot keep the PVC on uninstall, and it has no switch to run without one.
 
 ### Backend
 
@@ -62,8 +62,8 @@ The chart can't keep the PVC on uninstall, and it has no switch to run without o
 | `costIntelligence.port` | `8080` | Listen port (`SERVER_PORT`), also the Service and NetworkPolicy port. |
 | `costIntelligence.dailyHistoryDays` | `400` | How many days of each application's daily cost to keep in PostgreSQL (`DAILY_HISTORY_DAYS`), about one row per application per day. OpenCost only answers for the days its Prometheus keeps, often 15, so this history is what lets the Trends tab show months. `0` turns recording off. |
 | `costIntelligence.backfillConcurrency` | `4` | How many namespaces to measure at once when the service starts and finds Applications without a cost record (`BACKFILL_CONCURRENCY`). Replicas take turns, so OpenCost never sees more than this many queries from the backfill. `0` turns it off, and applications then show costs only after their next sync. |
-| `costIntelligence.pruneRemoteCost` | `false` | Delete the cost records and daily history stored for Applications that deploy to another cluster (`PRUNE_REMOTE_COST`). It can't be undone, and an Application that targets this cluster by its API server URL counts as remote; see [Limits and requirements](limits-and-requirements.md#only-this-cluster-is-measured). |
-| `costIntelligence.unownedPodLabels` | `[]` | Labels that charge pods with no controller (CI job pods, Airflow's executor pods) to the only Application deployed in their namespace (`UNOWNED_POD_LABELS`): `<label>=<value>`, or `<label>` for any value.  Off when empty. See [Pods without a controller](how-costs-are-measured.md#pods-without-a-controller). |
+| `costIntelligence.pruneRemoteCost` | `false` | Delete the cost records and daily history stored for Applications that deploy to another cluster (`PRUNE_REMOTE_COST`). It cannot be undone, and an Application that targets this cluster by its API server URL counts as remote; see [Limits and requirements](limits-and-requirements.md#only-this-cluster-is-measured). |
+| `costIntelligence.unownedPodLabels` | `[]` | Labels that charge pods with no controller (CI job pods, Airflow's executor pods) to the only Application deployed in their namespace (`UNOWNED_POD_LABELS`): `<label>=<value>`, or `<label>` for any value. Off when empty. See [Pods without a controller](how-costs-are-measured.md#pods-without-a-controller). |
 | `costIntelligence.unmanagedGroupLabels` | `[]` | Pod labels whose values group pods in the lists (`UNMANAGED_GROUP_LABELS`). Presentation only. `[]` turns grouping off. |
 | `costIntelligence.ownerLabels` | `[]` | Extra pod labels naming the custom resource that owns a pod (`OWNER_LABELS`), for operators that create their own StatefulSets: `<label>=<Kind>\|<Kind>`, or `<label>` for any custom resource. |
 | `costIntelligence.nonOwnerKinds` | `[]` | Extra kinds Argo CD lists that never own pods (`NON_OWNER_KINDS`). |
@@ -104,7 +104,7 @@ The chart can't keep the PVC on uninstall, and it has no switch to run without o
 | Key | Default | Description |
 |---|---|---|
 | `metrics.enabled` | `true` | Serve `/metrics` from the API replicas (`METRICS_PORT`) and deploy the exporter. `false` turns both off. |
-| `metrics.port` | `9102` | The metrics port. It's separate from the API port, which Prometheus must never reach, and must differ from `costIntelligence.port`. |
+| `metrics.port` | `9102` | The metrics port. It is separate from the API port, which Prometheus must never reach, and must differ from `costIntelligence.port`. |
 | `metrics.podAnnotations` | `true` | Add `prometheus.io/*` scrape annotations to the API and exporter pods. |
 | `metrics.allowedFrom` | the `monitoring` namespace | NetworkPolicy `from` entries that may reach the metrics port, and only that port. Setting it replaces the default, so list every namespace a Prometheus scrapes from; any other Prometheus sees the targets as down. An empty list admits nobody. Anyone who can query that Prometheus sees every Application's cost. See [Security](metrics.md#security). |
 | `metrics.exporter.enabled` | `true` | Deploy the exporter: one replica, `Recreate`, the backend image with `MODE=exporter`. |
@@ -124,7 +124,7 @@ The metrics themselves, with queries and alerts, are in [Prometheus metrics](met
 | `ingress.className` / `.annotations` / `.hosts` / `.tls` | none, one example host | The Ingress class, its annotations, the hosts with their paths and path types, and TLS entries with `hosts` and `secretName`. |
 | `nodeSelector`, `affinity`, `tolerations` | empty | Applied to the backend, exporter and PostgreSQL pods. |
 | `security.podSecurityContext` / `security.containerSecurityContext` | non-root uid 1000, read-only root filesystem, all capabilities dropped | For the backend, exporter and UI pods. PostgreSQL has its own under `postgres.`. |
-| `healthChecks.startupProbe` | enabled, 5s period, 30 failures | For the backend and the exporter. The liveness probe waits for it, so a database that is slow to come up doesn't restart the pod. |
+| `healthChecks.startupProbe` | enabled, 5s period, 30 failures | For the backend and the exporter. The liveness probe waits for it, so a database that is slow to come up does not restart the pod. |
 | `healthChecks.livenessProbe` / `.readinessProbe` | enabled, 10s / 5s period | For the backend and PostgreSQL probes. |
 | `commonLabels`, `commonAnnotations` | a `part-of` label, no annotations | Added to every resource (the annotations go on the pods). |
 | `rbac.create` / `.roleName` / `.roleBindingName` | `true` / `cost-intelligence-argocd` | Create the ClusterRole and ClusterRoleBinding with these names, and a Role to read the service's own Deployment. |
@@ -134,7 +134,7 @@ The metrics themselves, with queries and alerts, are in [Prometheus metrics](met
 
 ### PostgreSQL credentials
 
-The simplest way is to let the chart manage them. Pass the password on first install (`--set postgres.auth.password="$(openssl rand -base64 32)"`). The chart writes it to the Secret `postgres-credentials` and reuses that Secret on every upgrade, so later `helm upgrade` runs don't need the password.
+The simplest way is to let the chart manage them. Pass the password on first install (`--set postgres.auth.password="$(openssl rand -base64 32)"`). The chart writes it to the Secret `postgres-credentials` and reuses that Secret on every upgrade, so later `helm upgrade` runs do not need the password.
 
 For production and GitOps, create the Secret yourself, outside Helm:
 
@@ -154,7 +154,7 @@ helm install cost-intelligence-argocd \
   --wait --timeout 10m
 ```
 
-The bundled PostgreSQL only applies the password when it first initialises its volume. If you rotate the Secret later, the database user's password doesn't change, and the backend logs `password authentication failed`. Change both (`ALTER USER` inside `postgres-0`), or set the Secret back to the original value. Starting over with an empty database means uninstalling, which deletes the PVC (see [Uninstall](installation.md#uninstall)).
+The bundled PostgreSQL only applies the password when it first initialises its volume. If you rotate the Secret later, the database user's password does not change, and the backend logs `password authentication failed`. Change both (`ALTER USER` inside `postgres-0`), or set the Secret back to the original value. Starting over with an empty database means uninstalling, which deletes the PVC (see [Uninstall](installation.md#uninstall)).
 
 ### Webhook token
 
@@ -162,7 +162,7 @@ Argo CD Notifications has to send a bearer token to `POST /api/cost-analysis/on-
 
 ## Profiles
 
-The profile files ship in the chart but aren't part of the OCI install path. To get them:
+The profile files ship in the chart but are not part of the OCI install path. To get them:
 
 ```bash
 helm pull oci://ghcr.io/octopusdeploy/charts/cost-intelligence-argocd --version <chart-version> --untar
@@ -179,7 +179,7 @@ Every profile still needs the same `postgres.auth.*` and `namespace.create=false
 
 ## External PostgreSQL
 
-Set `postgres.enabled=false` to skip the bundled StatefulSet, PVC, Service and NetworkPolicy. Then provide `postgres.host`, `postgres.port` if it isn't 5432, `postgres.auth.existingSecret` (with `username` and `password`), `postgres.auth.database`, and `postgres.sslMode=require` or `verify-full`.
+Set `postgres.enabled=false` to skip the bundled StatefulSet, PVC, Service and NetworkPolicy. Then provide `postgres.host`, `postgres.port` if it is not 5432, `postgres.auth.existingSecret` (with `username` and `password`), `postgres.auth.database`, and `postgres.sslMode=require` or `verify-full`.
 
 ```yaml
 namespace:
@@ -238,7 +238,7 @@ The chart sets these variables from its values, so you only need them when you r
 | `ARGOCD_NAMESPACE` | `argocd` | Where Argo CD runs. A tracking annotation that names an Application without a namespace means one here. |
 | `DAILY_HISTORY_DAYS` | `400` | How many days of each application's daily cost to keep; `0` turns recording off. |
 | `BACKFILL_CONCURRENCY` | `4` | How many namespaces to measure at once when the service starts; `0` turns it off. See [Measuring at install](architecture.md#when-the-service-starts). |
-| `PRUNE_REMOTE_COST` | `false` | Delete stored cost for Applications that deploy to another cluster, which can't be undone; see [Limits and requirements](limits-and-requirements.md#only-this-cluster-is-measured). |
+| `PRUNE_REMOTE_COST` | `false` | Delete stored cost for Applications that deploy to another cluster, which cannot be undone; see [Limits and requirements](limits-and-requirements.md#only-this-cluster-is-measured). |
 | `UNMANAGED_GROUP_LABELS` | empty | Pod labels whose values group pods in the namespace view and in an application's own pod list, so CI job pods (for example GitLab Runner's) read per team and project instead of as thousands of pods. A group is named by the values present, joined by ` / `. Presentation only: it never assigns cost to an application (that is `UNOWNED_POD_LABELS`). Off when empty (the default). Helm: `costIntelligence.unmanagedGroupLabels` (a list). |
 | `OWNER_LABELS` | empty | Extra pod labels naming the custom resource that owns a pod, for operators that create their own StatefulSets: comma-separated `<label>=<Kind>\|<Kind>`, or `<label>` for any custom resource. Helm: `costIntelligence.ownerLabels` (a list). |
 | `NON_OWNER_KINDS` | empty | Extra kinds Argo CD lists that never own pods, comma-separated. Helm: `costIntelligence.nonOwnerKinds` (a list). |
@@ -246,4 +246,4 @@ The chart sets these variables from its values, so you only need them when you r
 | `VPA_ENABLED` | `true` | Read Vertical Pod Autoscaler recommendations for rightsizing; see [Optional: rightsizing](installation.md#optional-rightsizing). |
 | `LOG_LEVEL` | `info` | `info` or `debug`, in any case. `debug` also logs each OpenCost request URL and response body, which name every namespace and its cost. |
 
-When a `SERVER_`, `DB_` or `OPENCOST_` variable isn't set, the service reads the same name without the prefix, so a `USER` or `HOST` already in the environment takes the place of `DB_USER` or `DB_HOST`, and a `PORT` takes the place of both `SERVER_PORT` and `DB_PORT`. Set the ones you rely on.
+When a `SERVER_`, `DB_` or `OPENCOST_` variable is not set, the service reads the same name without the prefix, so a `USER` or `HOST` already in the environment takes the place of `DB_USER` or `DB_HOST`, and a `PORT` takes the place of both `SERVER_PORT` and `DB_PORT`. Set the ones you rely on.

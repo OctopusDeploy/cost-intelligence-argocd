@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CostActual } from './CostActual';
 import { useDataQuality } from '../hooks/useDataQuality';
 import { CostData, CostTrend } from '../utils/api';
+import { ManagedResource } from '../utils/ownership';
 import { shopRightsizing } from '../test/rightsizing';
 
 vi.mock('../hooks/useDataQuality', () => ({ useDataQuality: vi.fn() }));
@@ -209,7 +210,7 @@ describe('CostActual', () => {
         pods: [pod('api', 200), pod('worker', 50)],
       });
       render(
-        <CostActual data={latest} trend={trend} loading={false} error={null} managedControllers={new Set(['worker'])} />
+        <CostActual data={latest} trend={trend} loading={false} error={null} managedResources={[{ kind: 'Deployment', name: 'worker' }]} />
       );
 
       expect(stat('Since last sync')).toEqual({
@@ -257,8 +258,11 @@ describe('CostActual', () => {
       efficiency: { ...fixture().efficiency!, cpuIdleCost: 40, ramIdleCost: 15 },
       pods: [pod('worker', 100), pod('report-29312345', 10)],
     });
-    const managed = new Set(['worker', 'report']);
-    const renderAlone = (previous: Partial<CostData> | null, managedControllers: Set<string> = managed) =>
+    const managed: ManagedResource[] = [
+      { kind: 'Deployment', name: 'worker' },
+      { kind: 'CronJob', name: 'report' },
+    ];
+    const renderAlone = (previous: Partial<CostData> | null, managedResources: ManagedResource[] = managed) =>
       render(
         <CostActual
           data={latest}
@@ -266,7 +270,7 @@ describe('CostActual', () => {
           loading={false}
           error={null}
           onShowResources={vi.fn()}
-          managedControllers={managedControllers}
+          managedResources={managedResources}
         />
       );
 
@@ -323,13 +327,97 @@ describe('CostActual', () => {
           totalMonthlyCost: 300,
           pods: [pod('api', 200), pod('worker', 100)],
         },
-        new Set()
+        []
       );
 
       expect(stat('Since last sync')).toEqual({
         value: '—',
         detail: 'No earlier measurement',
       });
+    });
+  });
+
+  describe('budget', () => {
+    // A monthly cost of $535.60: $488.40 of Kubernetes and a $47.20 cloud estimate.
+    const measured = fixture({ scope: 'application' });
+    const renderBudget = (budgetAnnotation?: string, data: CostData = measured) =>
+      render(<CostActual data={data} trend={null} loading={false} error={null} budgetAnnotation={budgetAnnotation} />);
+    const budgetRow = () => screen.getByText('Budget').parentElement as HTMLElement;
+    const banner = () => screen.queryAllByRole('status').find(el => el.textContent?.includes('Over budget'));
+
+    it('shows nothing for an application without a budget', () => {
+      renderBudget(undefined);
+
+      expect(screen.queryByText('Budget')).toBeNull();
+      expect(screen.queryByRole('meter')).toBeNull();
+    });
+
+    it('compares the headline monthly cost, cloud estimate included, with the budget', () => {
+      renderBudget('1000');
+
+      expect(budgetRow().textContent).toContain('Within budget');
+      expect(budgetRow().textContent).toContain('54% · $535.60 of $1,000.00/mo, projected');
+      expect(banner()).toBeUndefined();
+    });
+
+    it('compares the Kubernetes cost alone when there is no cloud estimate', () => {
+      renderBudget('1000', fixture({ scope: 'application', cloudEstimate: undefined }));
+
+      expect(budgetRow().textContent).toContain('$488.40 of $1,000.00/mo');
+    });
+
+    it.each([
+      ['700', 'Above 75% of budget', '77%', 77],
+      ['590', 'Above 90% of budget', '91%', 91],
+    ])('at a budget of %s reads %s', (annotation, label, share, now) => {
+      renderBudget(annotation);
+
+      expect(budgetRow().textContent).toContain(label);
+      expect(budgetRow().textContent).toContain(share);
+      expect(screen.getByRole('meter').getAttribute('aria-valuenow')).toBe(String(now));
+      expect(banner()).toBeUndefined();
+    });
+
+    it('fills the meter no further than the budget and adds a banner once over it', () => {
+      renderBudget('500');
+
+      const meter = screen.getByRole('meter', { name: 'Share of budget' });
+      expect(meter.getAttribute('aria-valuenow')).toBe('100');
+      expect(meter.getAttribute('aria-valuetext')).toBe('107% of budget');
+      expect((meter.firstElementChild as HTMLElement).style.width).toBe('100%');
+      expect(budgetRow().textContent).toContain('Over budget');
+      expect(banner()?.textContent).toContain('The projected monthly cost of $535.60 is $35.60 above this application');
+      expect(banner()?.textContent).toContain('$500.00 budget');
+      expect(banner()?.textContent).toContain('cost-intelligence.octopus.com/monthly-budget');
+    });
+
+    it('shows what it expected in place of the gauge for a value it cannot read', () => {
+      renderBudget('500 USD');
+
+      expect(budgetRow().textContent).toContain("value, 500 USD, cannot be read");
+      expect(budgetRow().textContent).toContain('such as 500');
+      expect(screen.queryByRole('meter')).toBeNull();
+      expect(banner()).toBeUndefined();
+    });
+
+    it('marks an empty annotation as having no value', () => {
+      renderBudget('');
+
+      expect(budgetRow().textContent).toContain('has no value');
+      expect(screen.queryByRole('meter')).toBeNull();
+    });
+
+    it.each(['namespace', undefined] as const)('shows nothing for a record whose scope is %s', scope => {
+      renderBudget('500', fixture({ scope }));
+
+      expect(screen.queryByText('Budget')).toBeNull();
+      expect(banner()).toBeUndefined();
+    });
+
+    it('shows nothing for a value it cannot read on a record of the namespace', () => {
+      renderBudget('abc', fixture({ scope: 'namespace' }));
+
+      expect(screen.queryByText('Budget')).toBeNull();
     });
   });
 
@@ -347,7 +435,7 @@ describe('CostActual', () => {
           loading={false}
           error={null}
           onShowResources={vi.fn()}
-          managedControllers={new Set(['worker'])}
+          managedResources={[{ kind: 'Deployment', name: 'worker' }]}
         />
       );
 
@@ -422,7 +510,7 @@ describe('CostActual', () => {
     expect(within(card).getByRole('heading').textContent).toBe('Lower the CPU request of simple-deployment');
     expect(card.textContent).toContain('It requests 1.00 cores and uses 0.40 cores on average.');
     expect(card.textContent).toContain('Requesting 500m would save about $163/mo.');
-    expect(card.textContent).toContain("Peak CPU isn't collected");
+    expect(card.textContent).toContain('Peak CPU is not collected');
 
     fireEvent.click(within(card).getByRole('button', { name: 'View resources' }));
     expect(onShowResources).toHaveBeenCalledTimes(1);
@@ -588,8 +676,31 @@ describe('CostActual', () => {
 
     const notice = screen.getByRole('status');
     expect(notice.textContent).toContain('Cost alert');
-    expect(notice.textContent).toContain('Cost is 4× the average');
+    expect(notice.textContent).toContain('Cost is 300% above the 5-record average ($120.00/mo)');
     expect(notice.textContent).toContain('Rolling average over the last 5 syncs: $120.00/mo');
+  });
+
+  it('groups the thousands of the average in the anomaly summary', () => {
+    render(
+      <CostActual
+        data={fixture({
+          anomaly: {
+            severity: 'warning',
+            score: 0.516,
+            rollingAvg: 6068.84,
+            recordCount: 3,
+            message: 'Cost is 52% above the 3-record average ($6068.84/mo)',
+          },
+        })}
+        trend={null}
+        loading={false}
+        error={null}
+      />
+    );
+
+    const notice = screen.getByRole('status');
+    expect(notice.textContent).toContain('Cost is 52% above the 3-record average ($6,068.84/mo)');
+    expect(notice.textContent).not.toContain('$6068.84');
   });
 
   it('shows loading, error and empty states', () => {

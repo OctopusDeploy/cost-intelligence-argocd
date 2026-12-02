@@ -273,7 +273,7 @@ function controlPlaneStat(overhead: ClusterOverhead | null, error: string | null
     return {
       label,
       value: <IconValue icon={<InfoIcon color={t.textMuted} size={18} />} text="Not available" />,
-      detail: "OpenCost didn't return cluster assets",
+      detail: 'OpenCost did not return cluster assets',
     };
   }
   if (!overhead) return { label, value: '—', detail: 'Checking the cluster…' };
@@ -394,7 +394,7 @@ const NamespaceDetail: React.FC<NamespaceDetailProps> = ({
 
       {argoError && (
         <div style={{ marginBottom: '16px' }}>
-          <Notice>Couldn&apos;t list Argo CD applications ({argoError}), so pods can&apos;t be matched to apps.</Notice>
+          <Notice>Could not list Argo CD applications ({argoError}), so pods cannot be matched to apps.</Notice>
         </div>
       )}
 

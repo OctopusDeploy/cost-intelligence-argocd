@@ -4,13 +4,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CostPanel } from './CostPanel';
 import { useCostData } from '../hooks/useCostData';
 import { CostData } from '../utils/api';
+import { ManagedResource } from '../utils/ownership';
 
 vi.mock('../hooks/useCostData', () => ({ useCostData: vi.fn() }));
 vi.mock('./CostActual', async () => {
   const { createElement } = await vi.importActual<typeof import('react')>('react');
   return {
-    CostActual: ({ onShowResources }: { onShowResources?: () => void }) =>
-      createElement('button', { type: 'button', onClick: onShowResources }, 'actual view'),
+    CostActual: ({ onShowResources, budgetAnnotation }: { onShowResources?: () => void; budgetAnnotation?: string }) =>
+      createElement('button', { type: 'button', onClick: onShowResources, 'data-budget': budgetAnnotation }, 'actual view'),
   };
 });
 vi.mock('./ResourcesTab', () => ({ ResourcesTab: () => 'resources view' }));
@@ -45,6 +46,13 @@ function withMeasurementAge(days: number, measuredHours?: number, record: Partia
 describe('CostPanel', () => {
   beforeEach(() => {
     refetch.mockClear();
+  });
+
+  it('passes the budget annotation to the Actual costs view', () => {
+    withMeasurementAge(1);
+    render(<CostPanel appName="demo" budgetAnnotation="500" />);
+
+    expect(screen.getByRole('button', { name: 'actual view' }).getAttribute('data-budget')).toBe('500');
   });
 
   it('moves between tabs with the arrow keys', () => {
@@ -136,14 +144,17 @@ describe('CostPanel', () => {
       ramCost: 0,
       totalCost: 1,
     });
-    const managed = new Set(['web', 'report']);
+    const managed: ManagedResource[] = [
+      { kind: 'Deployment', name: 'web' },
+      { kind: 'CronJob', name: 'report' },
+    ];
     const label = /Whole shop namespace/;
 
     withMeasurementAge(1, undefined, {
       scope: 'namespace',
       pods: [pod('web-1', 'web', 'deployment'), pod('db-0', 'db', 'statefulset')],
     });
-    const { unmount } = render(<CostPanel appName="demo" managedControllers={managed} />);
+    const { unmount } = render(<CostPanel appName="demo" managedResources={managed} />);
     fireEvent.click(screen.getByRole('tab', { name: 'Trends' }));
     expect(screen.getByText(label)).toBeTruthy();
     unmount();
@@ -153,7 +164,7 @@ describe('CostPanel', () => {
       scope: 'application',
       pods: [pod('web-1', 'web', 'deployment'), pod('report-29312345-x', 'report-29312345', 'job')],
     });
-    render(<CostPanel appName="demo" managedControllers={managed} />);
+    render(<CostPanel appName="demo" managedResources={managed} />);
     fireEvent.click(screen.getByRole('tab', { name: 'Trends' }));
     expect(screen.queryByText(label)).toBeNull();
   });
