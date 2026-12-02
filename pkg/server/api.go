@@ -719,9 +719,9 @@ func (s *CostAPIServer) handleGetDailyCosts(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	ctx, _ := s.placement(r.Context(), app)
+	ctx, _, measurable := s.placement(r.Context(), app)
 	target := history.Target{App: app, Namespace: namespace, Resources: resources}
-	dailyCosts, err := history.Daily(ctx, s.costStorage, s.opencostCli, target, from, to)
+	dailyCosts, err := history.Daily(ctx, s.costStorage, s.liveSource(measurable), target, from, to)
 	if err != nil {
 		s.logger.Printf("Error retrieving daily costs for %s (namespace %s): %v\n", app, namespace, err)
 		render.Status(r, http.StatusInternalServerError)
@@ -755,9 +755,9 @@ func (s *CostAPIServer) handleGetMonth(w http.ResponseWriter, r *http.Request, a
 	}
 
 	now := time.Now()
-	ctx, _ := s.placement(r.Context(), app)
+	ctx, _, measurable := s.placement(r.Context(), app)
 	target := history.Target{App: app, Namespace: namespace, Resources: resources}
-	dailyCosts, err := history.Daily(ctx, s.costStorage, s.opencostCli, target, history.MonthFrom(now), now)
+	dailyCosts, err := history.Daily(ctx, s.costStorage, s.liveSource(measurable), target, history.MonthFrom(now), now)
 	if err != nil {
 		s.logger.Printf("Error retrieving month cost for %s (namespace %s): %v\n", app, namespace, err)
 		render.Status(r, http.StatusInternalServerError)
@@ -952,7 +952,7 @@ func (s *CostAPIServer) handleGetRightsizing(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	unavailable := models.Rightsizing{Workloads: []models.WorkloadRightsizing{}}
-	ctx, here := s.placement(r.Context(), app)
+	ctx, here, _ := s.placement(r.Context(), app)
 	if s.vpaLister == nil || !here { // the VPAs here are not those of an application deployed elsewhere
 		render.JSON(w, r, unavailable)
 		return
@@ -990,7 +990,12 @@ func (s *CostAPIServer) handleGetAppOrphanedPods(w http.ResponseWriter, r *http.
 	if !ok {
 		return
 	}
-	ctx, _ := s.placement(r.Context(), app)
+	ctx, _, measurable := s.placement(r.Context(), app)
+	if !measurable {
+		w.Header().Set("Content-Type", "application/json")
+		render.JSON(w, r, map[string]any{"orphanedPods": []models.OrphanedPod{}, "totalWastedCost": 0.0})
+		return
+	}
 	sole, peers, known := s.neighbours(r.Context(), app, ns)
 	s.writeOrphanedPods(w, r.WithContext(ctx), ns, resources, peers, sole, !known)
 }
@@ -1172,25 +1177,40 @@ func (s *CostAPIServer) handleGetConfig(w http.ResponseWriter, r *http.Request) 
 }
 
 // placement is where an Application's cost is measured: ctx carries its cluster for the cost backend,
-// and here is whether it deploys to the cluster this service runs in, the only one its VPAs and pods
-// can be read from.
-func (s *CostAPIServer) placement(ctx context.Context, app models.AppRef) (context.Context, bool) {
+// here is whether it deploys to the cluster this service runs in, the only one its VPAs and pods can
+// be read from, and measurable whether the cost backend can measure it at all. An Application that
+// can't be placed, because the Application list can't be read, it is not in it, or its cluster is not
+// one the backend measures, is neither: a same-named namespace of the cluster this service runs in is
+// not its namespace, so nothing is read live for it, and what was stored is all there is.
+func (s *CostAPIServer) placement(ctx context.Context, app models.AppRef) (placed context.Context, here, measurable bool) {
 	if s.applications == nil {
-		return ctx, true
+		return ctx, true, true
 	}
 	apps, err := s.applications.List(ctx)
 	if err != nil {
 		s.logger.Printf("Error listing Argo CD Applications to place %s: %v\n", app, err)
-		return ctx, true
+		return ctx, false, false
 	}
 	for _, a := range apps {
 		if a.Ref != app {
 			continue
 		}
-		id, _ := s.scope.ClusterFor(a.Destination)
-		return opencost.WithCluster(ctx, id), a.Destination.Local()
+		id, ok := s.scope.ClusterFor(a.Destination)
+		if !ok {
+			return ctx, false, false
+		}
+		return opencost.WithCluster(ctx, id), a.Destination.Local(), true
 	}
-	return ctx, true
+	return ctx, false, false
+}
+
+// liveSource is where the days after the recorded ones are read from: the cost backend, or nothing for
+// an Application it can't measure, whose days are then only the stored ones.
+func (s *CostAPIServer) liveSource(measurable bool) history.Source {
+	if !measurable {
+		return nil
+	}
+	return s.opencostCli
 }
 
 // GET /api/cost-analysis/data-quality

@@ -35,7 +35,8 @@ type Target struct {
 // Daily returns the target's cost for each UTC day from through to: the days recorded in the
 // target's current scope, and OpenCost's figures for the days after them, today among them. With
 // nothing recorded in that scope, every day comes from OpenCost. Days before the recorded history are
-// not asked for: the recorder already asked OpenCost about them, or they are older than it keeps.
+// not asked for: the recorder already asked OpenCost about them, or they are older than it keeps. With
+// a nil source, for an Application the cost backend can't measure, only the recorded days are returned.
 func Daily(ctx context.Context, store Reader, source Source, target Target, from, to time.Time) ([]models.DailyCost, error) {
 	from, to = utcDay(from), utcDay(to)
 	scope := models.ScopeOf(target.Resources)
@@ -64,7 +65,8 @@ func Daily(ctx context.Context, store Reader, source Source, target Target, from
 			liveFrom = through.AddDate(0, 0, 1)
 		}
 	}
-	if liveFrom.After(to) {
+	if liveFrom.After(to) || source == nil {
+		// Without a source, an Application the cost backend can't measure, only the stored days exist.
 		return days, nil
 	}
 

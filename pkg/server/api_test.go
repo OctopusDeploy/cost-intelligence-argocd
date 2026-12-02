@@ -1538,3 +1538,35 @@ func TestHandleListNamespaces_NamesTheClustersOfTheirApplications(t *testing.T) 
 	assert.Equal(t, []string{"eks-hub"}, body.Namespaces[0].Clusters, "an app deploying here runs on this cluster")
 	assert.Empty(t, body.Namespaces[1].Clusters)
 }
+
+func TestPlacement_OnlyAnApplicationFoundAndMappedIsMeasured(t *testing.T) {
+	t.Parallel()
+
+	web := models.AppRef{Namespace: "argocd", Name: "web"}
+	here := exporter.Application{Ref: web, Destination: exporter.Destination{Namespace: "shop"}}
+	elsewhere := exporter.Application{Ref: web, Destination: exporter.Destination{Server: "https://prod.example.com", Namespace: "shop"}}
+	other := exporter.Application{Ref: models.AppRef{Namespace: "argocd", Name: "other"}, Destination: exporter.Destination{Namespace: "shop"}}
+	tests := []struct {
+		name                string
+		options             []Option
+		wantHere, wantKnown bool
+	}{
+		{"without an Application list the one cluster is assumed", nil, true, true},
+		{"deploying here", []Option{WithApplications(stubApplications{apps: []exporter.Application{here}})}, true, true},
+		{"deploying to a cluster that is not measured", []Option{WithApplications(stubApplications{apps: []exporter.Application{elsewhere}})}, false, false},
+		{"not in the list", []Option{WithApplications(stubApplications{apps: []exporter.Application{other}})}, false, false},
+		{"the list can't be read", []Option{WithApplications(stubApplications{err: errors.New("forbidden")})}, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := newTestAPIServer(t, &mockStorage{}, tt.options...)
+
+			_, gotHere, measurable := srv.placement(context.Background(), web)
+
+			assert.Equal(t, tt.wantHere, gotHere)
+			assert.Equal(t, tt.wantKnown, measurable)
+			assert.Equal(t, tt.wantKnown, srv.liveSource(measurable) != nil, "no live query for what can't be placed")
+		})
+	}
+}
