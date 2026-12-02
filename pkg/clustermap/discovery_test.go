@@ -62,6 +62,39 @@ func TestDiscovery_AFailureKeepsTheLastNamesAndWaitsBeforeAsking(t *testing.T) {
 	assert.Equal(t, 3, calls)
 }
 
+func TestDiscovery_IsSettledOnceTheNamesWereRead(t *testing.T) {
+	t.Parallel()
+
+	fail := true
+	d, c := newTestDiscovery(func(context.Context) ([]string, error) {
+		if fail {
+			return nil, errors.New("aggregator down")
+		}
+		return []string{"eks-a"}, nil
+	})
+
+	assert.False(t, d.Settled(), "never read: a cluster it doesn't name may only be one it doesn't know yet")
+	fail = false
+	c.t = c.t.Add(2 * time.Minute)
+	assert.True(t, d.Settled())
+	fail = true
+	c.t = c.t.Add(11 * time.Minute)
+	assert.True(t, d.Settled(), "a later failure keeps the names it has")
+}
+
+func TestMap_IsSettledWithoutDiscoveryAndAfterItReads(t *testing.T) {
+	t.Parallel()
+
+	m, err := New("eks-local", nil)
+	require.NoError(t, err)
+	assert.True(t, m.Settled())
+
+	d, _ := newTestDiscovery(func(context.Context) ([]string, error) { return nil, errors.New("down") })
+	assert.False(t, m.WithDiscovery(d).Settled())
+	assert.True(t, exporter.Settled(exporter.LocalOnly{}), "a scope that can't tell is settled")
+	assert.False(t, exporter.Settled(m))
+}
+
 func TestDiscovery_MatchIgnoresCase(t *testing.T) {
 	t.Parallel()
 

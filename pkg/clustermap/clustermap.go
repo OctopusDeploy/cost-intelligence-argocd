@@ -110,6 +110,11 @@ func (m *Map) Known() []string {
 	return m.discovery.IDs()
 }
 
+// Settled says whether every cluster the map can tell is known: always without discovery, and with it
+// once the backend's cluster names were read. A map that is not settled reports a cluster only the
+// discovery would name as not measured, which is not the same as being elsewhere.
+func (m *Map) Settled() bool { return m.discovery == nil || m.discovery.Settled() }
+
 // Clusters are the entries of the map, the other clusters whose Applications are measured.
 func (m *Map) Clusters() []Cluster { return m.clusters }
 

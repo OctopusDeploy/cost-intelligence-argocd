@@ -51,6 +51,16 @@ func (d *Discovery) IDs() []string {
 	return slices.Clone(d.ids)
 }
 
+// Settled says whether the names were read at least once. Until then, a cluster missing from them may
+// only be one that has not been read yet, and an Application deploying there is not known to be
+// elsewhere.
+func (d *Discovery) Settled() bool {
+	d.IDs()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return !d.fetched.IsZero()
+}
+
 // Match is the cluster name equal to name, ignoring case, if the backend reports one.
 func (d *Discovery) Match(name string) (string, bool) {
 	if name == "" {

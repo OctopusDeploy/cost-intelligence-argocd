@@ -130,6 +130,11 @@ func (b *Backfill) Run(ctx context.Context) (Result, error) {
 
 	var result Result
 	byNamespace, stale := b.pending(apps, recorded, &result)
+	if b.pruneRemote && len(stale) > 0 && !exporter.Settled(b.scope) {
+		// An Application only the discovery of clusters would place looks remote while it is down.
+		b.logger.Printf("Backfill: not deleting the stored cost of %d Applications that look to deploy to another cluster: the cost backend's clusters could not be read", len(stale))
+		stale = nil
+	}
 	if !b.pruneRemote {
 		stale = nil
 	}

@@ -269,6 +269,26 @@ func TestRun_DeletesTheStoredCostOfApplicationsOnAnotherCluster(t *testing.T) {
 		"a same-named application in another namespace keeps its cost")
 }
 
+// unsettledScope maps nothing, as the clusters of a cost backend that is down.
+type unsettledScope struct{}
+
+func (unsettledScope) ClusterFor(exporter.Destination) (string, bool) { return "", false }
+func (unsettledScope) Settled() bool                                  { return false }
+
+func TestRun_DeletesNothingWhileTheClustersOfTheBackendAreUnknown(t *testing.T) {
+	t.Parallel()
+
+	stored := &models.CostActual{ID: "kept", ApplicationNamespace: "argocd", ApplicationName: "prod-web", MeasuredOn: models.MeasuredOnSync}
+	store := newFakeStore(stored)
+
+	b := newBackfill(t, &fakeOpenCost{}, store, 1,
+		app("prod-web", exporter.Destination{Name: "eks-prod", Namespace: "shop"})).PruneRemote().WithScope(unsettledScope{})
+	result := runBackfill(t, b)
+
+	assert.Equal(t, Result{Remote: 1}, result, "not measured, and not removed")
+	assert.Equal(t, []models.AppRef{{Namespace: "argocd", Name: "prod-web"}}, refs(store), "its cost is kept until the clusters are known")
+}
+
 func TestRun_AFailedDeleteIsRetried(t *testing.T) {
 	t.Parallel()
 

@@ -50,6 +50,20 @@ type Scope interface {
 	ClusterFor(dest Destination) (id string, ok bool)
 }
 
+// Settler is implemented by a Scope that cannot always tell where a destination deploys: it learns the
+// clusters of the backend, which can be out of reach (a restart, a timeout). Until it has, "not measured
+// here" may only mean "not known yet".
+type Settler interface {
+	Settled() bool
+}
+
+// Settled says whether a destination the scope reports as not measured really is one. Deleting cost
+// stored for an Application of another cluster waits until it does.
+func Settled(s Scope) bool {
+	st, ok := s.(Settler)
+	return !ok || st.Settled()
+}
+
 // LocalOnly is the Scope of a backend that measures only the cluster Argo CD runs in.
 type LocalOnly struct{}
 

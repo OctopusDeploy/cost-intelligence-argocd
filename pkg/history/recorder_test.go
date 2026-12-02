@@ -247,6 +247,25 @@ func TestRecordOnce_ADestinationNamedOtherThanInClusterIsRemote(t *testing.T) {
 	assert.Empty(t, store.latest)
 }
 
+// unsettledScope maps nothing, as the clusters of a cost backend that is down.
+type unsettledScope struct{}
+
+func (unsettledScope) ClusterFor(exporter.Destination) (string, bool) { return "", false }
+func (unsettledScope) Settled() bool                                  { return false }
+
+func TestRecordOnce_DeletesNothingWhileTheClustersOfTheBackendAreUnknown(t *testing.T) {
+	t.Parallel()
+
+	store := newFakeStore(record(web, "shop", webDeploy))
+	source := &fakeOpenCost{}
+	apps := fakeApps{apps: []exporter.Application{application(web, "", "eks-prod")}}
+
+	require.NoError(t, newTestRecorder(store, source, "2026-10-03T12:00:00Z").WithApplications(apps).WithScope(unsettledScope{}).PruneRemote().RecordOnce(context.Background()))
+
+	assert.Empty(t, source.calls, "it is not measured")
+	assert.Len(t, store.latest, 1, "its cost is kept until the clusters are known")
+}
+
 func TestRecordOnce_RecordsEveryApplicationWhenTheApplicationsCannotBeListed(t *testing.T) {
 	t.Parallel()
 
