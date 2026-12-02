@@ -213,6 +213,29 @@ func TestWithHeader_SendsTheKeyOnEveryRequest(t *testing.T) {
 	assert.Equal(t, []string{"Bearer s3cret", "Bearer s3cret"}, got)
 }
 
+func TestWithHeader_NeverFollowsTheKeyToAnotherHost(t *testing.T) {
+	t.Parallel()
+
+	var elsewhere []string
+	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		elsewhere = append(elsewhere, r.Header.Get("Authorization"), r.Header.Get("X-Api-Key"))
+		_, _ = w.Write([]byte(emptyAllocation))
+	}))
+	t.Cleanup(idp.Close)
+	var own []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		own = append(own, r.Header.Get("Authorization"), r.Header.Get("X-Api-Key"))
+		http.Redirect(w, r, idp.URL+"/login", http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+
+	_, _ = NewClient(srv.URL, 5*time.Second, nil, WithHeader("Authorization", "Bearer s3cret")).GetNamespaceCost(context.Background(), "web")
+	_, _ = NewClient(srv.URL, 5*time.Second, nil, WithHeader("X-Api-Key", "s3cret")).GetNamespaceCost(context.Background(), "web")
+
+	assert.Equal(t, []string{"Bearer s3cret", "", "", "s3cret"}, own, "the backend itself gets the key")
+	assert.Equal(t, []string{"", "", "", ""}, elsewhere, "the host it redirects to never does")
+}
+
 func TestWithHeader_KeepsTheTransportItWraps(t *testing.T) {
 	t.Parallel()
 

@@ -128,13 +128,20 @@ func WithHeader(name, value string) ClientOption {
 	return func(c *Client) { c.headerName, c.headerValue = name, value }
 }
 
-// headerTransport adds a header to each request it forwards, on a copy, as RoundTrippers must.
+// headerTransport adds a header to each request it forwards to the backend's own origin, on a copy, as
+// RoundTrippers must. A request to any other scheme or host, which only a redirect can lead to, never
+// carries it: net/http drops Authorization on a cross-host redirect, but a transport that sets a header
+// itself would send it again, for example to the identity provider an SSO proxy redirects to.
 type headerTransport struct {
-	next        http.RoundTripper
-	name, value string
+	next         http.RoundTripper
+	name, value  string
+	scheme, host string
 }
 
 func (t headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != t.scheme || !strings.EqualFold(req.URL.Host, t.host) {
+		return t.next.RoundTrip(req)
+	}
 	clone := req.Clone(req.Context())
 	clone.Header.Set(t.name, t.value)
 	return t.next.RoundTrip(clone)
@@ -160,7 +167,12 @@ func NewClient(baseURL string, timeout time.Duration, logger *log.Logger, opts .
 		if next == nil {
 			next = http.DefaultTransport
 		}
-		c.client.Transport = headerTransport{next: next, name: c.headerName, value: c.headerValue}
+		// An unparsable base URL has no origin, so the key goes nowhere.
+		origin, _ := url.Parse(baseURL)
+		if origin == nil {
+			origin = &url.URL{}
+		}
+		c.client.Transport = headerTransport{next: next, name: c.headerName, value: c.headerValue, scheme: origin.Scheme, host: origin.Host}
 	}
 	return c
 }
