@@ -17,7 +17,7 @@ An application shows no costs until its first measurement.
 
 ### In Argo CD's status panel
 
-The application's monthly cost also shows in the status panel of the application page, next to Sync Status and Last Sync. It is the tab's Monthly cost: the Kubernetes cost plus the cloud estimate. The idle part of the CPU and memory requests is already inside the Kubernetes cost, so it is shown as detail ("incl. $X idle") and never added. The item is hidden for an application deploying to a cluster that isn't measured and until the first measurement.
+The application's monthly cost also shows in the status panel of the application page, next to Sync Status and Last Sync. It is the tab's Monthly cost: the Kubernetes cost plus the cloud estimate. The idle part of the CPU and memory requests is already inside the Kubernetes cost, so it is shown as detail ("incl. $X idle") and never added. The item is hidden for an application deploying to a cluster that is not measured and until the first measurement.
 
 ### The application's own cost
 
@@ -37,7 +37,7 @@ Pods that still belong to no application stay in the namespace's cost and show a
 
 #### Volumes
 
-A volume mounted by a pod is part of that pod's cost. A claimed volume that no pod mounts, such as a build cache between two jobs, is charged to the application that lists its PersistentVolumeClaim. When one application is the only one deploying to a namespace, it also owns every other unmounted volume there. With several applications, the unmounted volumes they don't list stay in the namespace's cost, so an application is never charged for another's.
+A volume mounted by a pod is part of that pod's cost. A claimed volume that no pod mounts, such as a build cache between two jobs, is charged to the application that lists its PersistentVolumeClaim. When one application is the only one deploying to a namespace, it also owns every other unmounted volume there. With several applications, the unmounted volumes they do not list stay in the namespace's cost, so an application is never charged for another's.
 
 #### Grouping job pods
 
