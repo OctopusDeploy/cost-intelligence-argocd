@@ -23,6 +23,9 @@ type Month struct {
 	// days it averages (fewer than seven for an application whose history is shorter).
 	DailyRunRate float64 `json:"dailyRunRate"`
 	RunRateDays  int     `json:"runRateDays"`
+	// Estimated is set when no day is complete yet (RunRateDays is 0): the run rate is then today's cost
+	// so far, extrapolated to a whole day, which is an early figure.
+	Estimated bool `json:"estimated,omitempty"`
 	// DaysElapsed counts the days of the month up to and including today, DaysInMonth all of them.
 	DaysElapsed int `json:"daysElapsed"`
 	DaysInMonth int `json:"daysInMonth"`
@@ -46,7 +49,9 @@ func MonthFrom(now time.Time) time.Time {
 // than the first day recorded: a job that ran once in the last week averages one run over seven days,
 // not a run per day, and an application a day old is not diluted by days before it existed. Today is
 // partly measured: it counts in ToDate, and in Projected as the larger of what it has cost so far and
-// the run rate.
+// the run rate. An application whose history starts today has no complete day: its run rate is what
+// today has cost so far, extrapolated to a whole day from the hours elapsed since midnight UTC (at
+// least one), and the month says it is Estimated.
 func SummariseMonth(days []models.DailyCost, now time.Time) (Month, bool) {
 	if len(days) == 0 {
 		return Month{}, false
@@ -91,11 +96,15 @@ func SummariseMonth(days []models.DailyCost, now time.Time) (Month, bool) {
 		windowCost += byDay[formatDay(d)]
 		m.RunRateDays++
 	}
-	if m.RunRateDays > 0 {
-		m.DailyRunRate = windowCost / float64(m.RunRateDays)
-	}
-
 	todayCost := byDay[formatDay(today)]
+	switch {
+	case m.RunRateDays > 0:
+		m.DailyRunRate = windowCost / float64(m.RunRateDays)
+	case todayCost > 0:
+		hours := max(now.UTC().Sub(today).Hours(), 1)
+		m.DailyRunRate = todayCost * 24 / hours
+		m.Estimated = true
+	}
 	m.Projected = completeInMonth + max(todayCost, m.DailyRunRate) + m.DailyRunRate*float64(daysInMonth-today.Day())
 	return m, true
 }

@@ -62,6 +62,42 @@ func TestSummariseMonth_ANewApplicationIsNotDilutedByDaysBeforeIt(t *testing.T) 
 	assert.InDelta(t, 3.0, m.DailyRunRate, 1e-9)
 }
 
+func TestSummariseMonth_AnApplicationWhoseHistoryStartsTodayProjectsFromTodaysRate(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 11, 18, 6, 0, 0, 0, time.UTC)
+	m, ok := SummariseMonth([]models.DailyCost{day("2026-11-18", 1)}, now)
+	require.True(t, ok)
+
+	assert.Equal(t, 0, m.RunRateDays, "no complete day yet")
+	assert.True(t, m.Estimated)
+	assert.InDelta(t, 4.0, m.DailyRunRate, 1e-9, "1 in 6 hours is 4 a day")
+	// Today at the run rate, 12 days left at it: not just the 1 it cost so far.
+	assert.InDelta(t, 4+12*4, m.Projected, 1e-9)
+	assert.InDelta(t, 1, m.ToDate, 1e-9)
+}
+
+func TestSummariseMonth_ANewApplicationsFirstHourIsNotBlownUp(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 11, 18, 0, 5, 0, 0, time.UTC)
+	m, ok := SummariseMonth([]models.DailyCost{day("2026-11-18", 0.01)}, now)
+	require.True(t, ok)
+
+	assert.InDelta(t, 0.24, m.DailyRunRate, 1e-9, "at least an hour is assumed")
+}
+
+func TestSummariseMonth_AnApplicationWithoutCostYetHasNoRunRate(t *testing.T) {
+	t.Parallel()
+
+	m, ok := SummariseMonth([]models.DailyCost{day("2026-11-18", 0)}, time.Date(2026, 11, 18, 6, 0, 0, 0, time.UTC))
+	require.True(t, ok)
+
+	assert.False(t, m.Estimated)
+	assert.Zero(t, m.DailyRunRate)
+	assert.Zero(t, m.Projected)
+}
+
 func TestSummariseMonth_EarlyInTheMonthUsesTheDaysBeforeIt(t *testing.T) {
 	t.Parallel()
 
