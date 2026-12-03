@@ -1288,7 +1288,7 @@ VALUES ('old', 'web', 'argocd', '2026-10-01 10:00:00', '2026-10-01 10:05:00', 1)
 	require.NoError(t, m.Migrate(11))
 	var cluster string
 	require.NoError(t, db.QueryRowContext(context.Background(), "SELECT cluster FROM cost_actuals WHERE id = 'old'").Scan(&cluster))
-	assert.Equal(t, "", cluster, "an existing record has no cluster")
+	assert.Empty(t, cluster, "an existing record has no cluster")
 	exec(t, db, `INSERT INTO cost_actuals (id, application_name, application_namespace, sync_timestamp, measured_at, total_monthly_cost, cluster)
 VALUES ('new', 'api', 'argocd', '2026-10-02 10:00:00', '2026-10-02 10:00:00', 1, 'eu')`)
 

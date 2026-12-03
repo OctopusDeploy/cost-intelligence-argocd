@@ -166,8 +166,10 @@ func TestSoleApplication(t *testing.T) {
 	t.Parallel()
 
 	web := Application{Ref: models.AppRef{Namespace: "argocd", Name: "web"}, Destination: Destination{Server: LocalServer, Namespace: "web"}}
-	api := Application{Ref: models.AppRef{Namespace: "argocd", Name: "api"}, Destination: Destination{Server: LocalServer, Namespace: "api"},
-		Workloads: models.ManagedResources{{Kind: "Deployment", Name: "api", Namespace: "web"}}}
+	api := Application{
+		Ref: models.AppRef{Namespace: "argocd", Name: "api"}, Destination: Destination{Server: LocalServer, Namespace: "api"},
+		Workloads: models.ManagedResources{{Kind: "Deployment", Name: "api", Namespace: "web"}},
+	}
 	elsewhere := Application{Ref: models.AppRef{Namespace: "argocd", Name: "far"}, Destination: Destination{Server: "https://other", Namespace: "web"}}
 
 	got, ok := SoleApplication([]Application{web, elsewhere}, LocalOnly{}, "", "web")

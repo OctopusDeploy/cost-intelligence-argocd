@@ -347,7 +347,7 @@ func TestHandleGetMonth_SumsTheRecordedDays(t *testing.T) {
 		getDailyProgressFn: func(context.Context, models.AppRef) (*models.DailyProgress, error) {
 			return &models.DailyProgress{Through: yesterday.Format(time.DateOnly), Scope: models.ScopeApplication}, nil
 		},
-		getDailyCostsFn: func(_ context.Context, _ models.AppRef, _, from, _ string) ([]models.DailyCost, error) {
+		getDailyCostsFn: func(_ context.Context, _ models.AppRef, _, _, _ string) ([]models.DailyCost, error) {
 			return []models.DailyCost{{Date: yesterday.Format(time.DateOnly), TotalCost: 2}}, nil
 		},
 	}

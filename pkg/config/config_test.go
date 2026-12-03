@@ -501,8 +501,10 @@ func TestValidate_KubecostOnlySettingsNeedKubecost(t *testing.T) {
 }
 
 func TestValidate_APIKeyHeaderName(t *testing.T) {
-	cfg := Config{CostProvider: ProviderKubecost, KubecostClusterID: "c", KubecostAPIKey: "k", KubecostAPIKeyHeader: "Bad Header",
-		OpenCost: OpenCostConfig{BaseURL: "http://kubecost:9090/model"}}
+	cfg := Config{
+		CostProvider: ProviderKubecost, KubecostClusterID: "c", KubecostAPIKey: "k", KubecostAPIKeyHeader: "Bad Header",
+		OpenCost: OpenCostConfig{BaseURL: "http://kubecost:9090/model"},
+	}
 
 	assert.ErrorContains(t, cfg.validateCostBackend(), "not a valid header name")
 }

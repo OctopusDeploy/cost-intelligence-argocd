@@ -108,7 +108,7 @@ func TestSummariseMonth_EarlyInTheMonthUsesTheDaysBeforeIt(t *testing.T) {
 	require.True(t, ok)
 
 	assert.InDelta(t, 5, m.ToDate, 1e-9, "October is not in November's cost")
-	assert.Equal(t, MonthFrom(now), time.Date(2026, 10, 26, 0, 0, 0, 0, time.UTC))
+	assert.Equal(t, time.Date(2026, 10, 26, 0, 0, 0, 0, time.UTC), MonthFrom(now))
 	assert.Equal(t, 6, m.RunRateDays, "from the first day recorded, 27 October")
 }
 
