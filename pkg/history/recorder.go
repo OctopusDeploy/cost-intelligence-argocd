@@ -182,7 +182,7 @@ func (r *Recorder) RecordOnce(ctx context.Context) error {
 	// nothing is deleted until the backend's clusters were read.
 	prune := r.pruneRemote
 	if prune && len(remote) > 0 && !exporter.Settled(r.scope) {
-		r.logger.Printf("History: not deleting the stored cost of Applications that look to deploy to another cluster: the cost backend's clusters could not be read")
+		r.logger.Printf("History: not deleting the stored cost of Applications that look to deploy to another cluster: the cost backend's clusters were not read twice yet")
 		prune = false
 	}
 	// Deleting before the measuring, which can take minutes, keeps the list fresh for the deletes.

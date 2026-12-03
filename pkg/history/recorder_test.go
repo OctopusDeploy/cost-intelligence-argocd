@@ -252,6 +252,8 @@ type unsettledScope struct{}
 
 func (unsettledScope) ClusterFor(exporter.Destination) (string, bool) { return "", false }
 func (unsettledScope) Settled() bool                                  { return false }
+func (unsettledScope) Read() bool                                     { return false }
+func (unsettledScope) WaitRead(context.Context)                       {}
 
 func TestRecordOnce_DeletesNothingWhileTheClustersOfTheBackendAreUnknown(t *testing.T) {
 	t.Parallel()

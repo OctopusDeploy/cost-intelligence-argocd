@@ -119,10 +119,21 @@ func (m *Map) Known() []string {
 	return m.discovery.IDs()
 }
 
-// Settled says whether every cluster the map can tell is known: always without discovery, and with it
-// once the backend's cluster names were read. A map that is not settled reports a cluster only the
-// discovery would name as not measured, which is not the same as being elsewhere.
+// Settled says whether every cluster the map can tell is known for good: always without discovery, and
+// with it once the backend's cluster names were read twice. A map that is not settled reports a cluster
+// only the discovery would name as not measured, which is not the same as being elsewhere.
 func (m *Map) Settled() bool { return m.discovery == nil || m.discovery.Settled() }
+
+// Read says whether the backend's cluster names were read at least once: always without discovery.
+func (m *Map) Read() bool { return m.discovery == nil || m.discovery.Read() }
+
+// WaitRead waits for the first read of the backend's cluster names, or for ctx to be done. It returns at
+// once without discovery.
+func (m *Map) WaitRead(ctx context.Context) {
+	if m.discovery != nil {
+		m.discovery.WaitRead(ctx)
+	}
+}
 
 // Clusters are the entries of the map, the other clusters whose Applications are measured.
 func (m *Map) Clusters() []Cluster { return m.clusters }

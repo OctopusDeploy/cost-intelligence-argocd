@@ -26,8 +26,12 @@ func TestDiscovery_AskingForTheNamesNeverReadsThem(t *testing.T) {
 
 	assert.Equal(t, time.Hour, d.refresh(context.Background()))
 	assert.Equal(t, []string{"eks-a"}, d.IDs())
-	assert.True(t, d.Settled())
+	assert.True(t, d.Read())
+	assert.False(t, d.Settled(), "one read cannot tell a missing name from a read that lacked it")
 	assert.Equal(t, 1, calls)
+
+	d.refresh(context.Background())
+	assert.True(t, d.Settled(), "read twice")
 }
 
 func TestDiscovery_AFailureKeepsTheLastNamesAndRetriesSoon(t *testing.T) {
@@ -40,6 +44,7 @@ func TestDiscovery_AFailureKeepsTheLastNamesAndRetriesSoon(t *testing.T) {
 		}
 		return []string{"eks-a"}, nil
 	}, time.Hour)
+	d.refresh(context.Background())
 	d.refresh(context.Background())
 	fail = true
 
@@ -54,7 +59,52 @@ func TestDiscovery_IsNotSettledUntilARead(t *testing.T) {
 	d := NewDiscovery(func(context.Context) ([]string, error) { return nil, errors.New("aggregator down") }, time.Hour)
 
 	assert.Equal(t, retryAfter, d.refresh(context.Background()))
+	assert.False(t, d.Read())
 	assert.False(t, d.Settled(), "never read: a cluster it doesn't name may only be one it doesn't know yet")
+}
+
+func TestDiscovery_ANameIsGoneOnlyAfterTwoReadsMissIt(t *testing.T) {
+	t.Parallel()
+
+	reads := [][]string{{"eks-a", "eks-b"}, {"eks-a"}, {"eks-a"}}
+	i := 0
+	d := NewDiscovery(func(context.Context) ([]string, error) { names := reads[i]; i++; return names, nil }, time.Hour)
+
+	d.refresh(context.Background())
+	d.refresh(context.Background())
+	assert.Equal(t, []string{"eks-a", "eks-b"}, d.IDs(), "eks-b is missing from one read only")
+	_, found := d.Match("eks-b")
+	assert.True(t, found)
+
+	d.refresh(context.Background())
+	assert.Equal(t, []string{"eks-a"}, d.IDs(), "missing from two reads in a row")
+}
+
+func TestDiscovery_AnEmptyReadDoesNotMakeEveryClusterRemote(t *testing.T) {
+	t.Parallel()
+
+	reads := [][]string{{"eks-a"}, {}, {"eks-a"}}
+	i := 0
+	d := NewDiscovery(func(context.Context) ([]string, error) { names := reads[i]; i++; return names, nil }, time.Hour)
+
+	d.refresh(context.Background())
+	d.refresh(context.Background())
+	_, found := d.Match("eks-a")
+	assert.True(t, found, "the backend answered with no clusters once")
+	assert.True(t, d.Settled())
+}
+
+func TestDiscovery_WaitReadReturnsAtTheFirstReadOrWhenCancelled(t *testing.T) {
+	t.Parallel()
+
+	d := NewDiscovery(func(context.Context) ([]string, error) { return []string{"eks-a"}, nil }, time.Hour)
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	assert.False(t, d.WaitRead(cancelled), "cancelled before any read")
+
+	d.refresh(context.Background())
+	assert.True(t, d.WaitRead(context.Background()), "read: returns at once")
 }
 
 func TestDiscovery_RunReadsInTheBackgroundUntilCancelled(t *testing.T) {
@@ -65,7 +115,7 @@ func TestDiscovery_RunReadsInTheBackgroundUntilCancelled(t *testing.T) {
 	done := make(chan struct{})
 	go func() { d.Run(ctx); close(done) }()
 
-	require.Eventually(t, d.Settled, 5*time.Second, 5*time.Millisecond)
+	require.Eventually(t, d.Read, 5*time.Second, 5*time.Millisecond)
 	cancel()
 	select {
 	case <-done:
@@ -98,8 +148,15 @@ func TestMap_IsSettledWithoutDiscoveryAndAfterItReads(t *testing.T) {
 
 	d := NewDiscovery(func(context.Context) ([]string, error) { return nil, errors.New("down") }, time.Hour)
 	assert.False(t, m.WithDiscovery(d).Settled())
+	assert.False(t, m.Read())
 	assert.True(t, exporter.Settled(exporter.LocalOnly{}), "a scope that can't tell is settled")
+	assert.True(t, exporter.Read(exporter.LocalOnly{}))
 	assert.False(t, exporter.Settled(m))
+
+	exporter.WaitRead(context.Background(), exporter.LocalOnly{}, time.Hour) // returns at once
+	start := time.Now()
+	exporter.WaitRead(context.Background(), m, 20*time.Millisecond)
+	assert.Less(t, time.Since(start), 5*time.Second, "waiting for a backend that is down is bounded")
 }
 
 func TestClusterFor_TakesAClusterNamedAsTheBackendNamesIt(t *testing.T) {

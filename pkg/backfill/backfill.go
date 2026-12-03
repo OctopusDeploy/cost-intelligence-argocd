@@ -33,6 +33,9 @@ const lockName = "startup-backfill"
 // the lock other replicas wait on.
 const RunTimeout = 15 * time.Minute
 
+// discoveryWait bounds how long a run waits for the first read of the cost backend's cluster names.
+const discoveryWait = 30 * time.Second
+
 // RetryDelays are the waits before running again while a run left Applications unmeasured: on a fresh
 // install OpenCost may start alongside the service and have no data, or not answer, at first.
 var RetryDelays = []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute}
@@ -119,6 +122,9 @@ func (b *Backfill) Run(ctx context.Context) (Result, error) {
 	}
 	defer unlock()
 
+	// The names of the cost backend's clusters are read in the background; an Application deploying to
+	// one of them looks remote until they are.
+	exporter.WaitRead(ctx, b.scope, discoveryWait)
 	apps, err := b.apps.List(ctx)
 	if err != nil {
 		return Result{}, err
@@ -132,7 +138,7 @@ func (b *Backfill) Run(ctx context.Context) (Result, error) {
 	byNamespace, stale := b.pending(apps, recorded, &result)
 	if b.pruneRemote && len(stale) > 0 && !exporter.Settled(b.scope) {
 		// An Application only the discovery of clusters would place looks remote while it is down.
-		b.logger.Printf("Backfill: not deleting the stored cost of %d Applications that look to deploy to another cluster: the cost backend's clusters could not be read", len(stale))
+		b.logger.Printf("Backfill: not deleting the stored cost of %d Applications that look to deploy to another cluster: the cost backend's clusters were not read twice yet", len(stale))
 		stale = nil
 	}
 	if !b.pruneRemote {
@@ -227,6 +233,10 @@ func (b *Backfill) pending(apps []exporter.Application, recorded []models.CostAc
 	for _, app := range apps {
 		cluster, measurable := b.scope.ClusterFor(app.Destination)
 		switch ns := app.Destination.Namespace; {
+		case !measurable && !exporter.Read(b.scope):
+			// Not known to be elsewhere: the cost backend's clusters were not read yet. A retry or the
+			// next start tells.
+			result.Failed++
 		case !measurable:
 			// The cost backend measures the clusters it is mapped to; another cluster's namespace of
 			// the same name would be measured instead.

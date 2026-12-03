@@ -269,24 +269,50 @@ func TestRun_DeletesTheStoredCostOfApplicationsOnAnotherCluster(t *testing.T) {
 		"a same-named application in another namespace keeps its cost")
 }
 
-// unsettledScope maps nothing, as the clusters of a cost backend that is down.
-type unsettledScope struct{}
+// unsettledScope maps nothing, as the clusters of a cost backend that is down or has been read once.
+type unsettledScope struct {
+	read   bool // the names were read once, but not confirmed
+	waited *int // counts the waits for the first read
+}
 
 func (unsettledScope) ClusterFor(exporter.Destination) (string, bool) { return "", false }
 func (unsettledScope) Settled() bool                                  { return false }
+func (s unsettledScope) Read() bool                                   { return s.read }
+func (s unsettledScope) WaitRead(context.Context) {
+	if s.waited != nil {
+		*s.waited++
+	}
+}
 
-func TestRun_DeletesNothingWhileTheClustersOfTheBackendAreUnknown(t *testing.T) {
+func TestRun_DeletesNothingWhileTheClustersOfTheBackendAreOnlyReadOnce(t *testing.T) {
 	t.Parallel()
 
 	stored := &models.CostActual{ID: "kept", ApplicationNamespace: "argocd", ApplicationName: "prod-web", MeasuredOn: models.MeasuredOnSync}
 	store := newFakeStore(stored)
 
 	b := newBackfill(t, &fakeOpenCost{}, store, 1,
-		app("prod-web", exporter.Destination{Name: "eks-prod", Namespace: "shop"})).PruneRemote().WithScope(unsettledScope{})
+		app("prod-web", exporter.Destination{Name: "eks-prod", Namespace: "shop"})).PruneRemote().WithScope(unsettledScope{read: true})
 	result := runBackfill(t, b)
 
 	assert.Equal(t, Result{Remote: 1}, result, "not measured, and not removed")
-	assert.Equal(t, []models.AppRef{{Namespace: "argocd", Name: "prod-web"}}, refs(store), "its cost is kept until the clusters are known")
+	assert.Equal(t, []models.AppRef{{Namespace: "argocd", Name: "prod-web"}}, refs(store), "its cost is kept until the clusters are confirmed")
+}
+
+func TestRun_WaitsForTheClustersToBeReadAndRetriesWhatItCouldNotPlace(t *testing.T) {
+	t.Parallel()
+
+	stored := &models.CostActual{ID: "kept", ApplicationNamespace: "argocd", ApplicationName: "prod-web", MeasuredOn: models.MeasuredOnSync}
+	store := newFakeStore(stored)
+	waited := 0
+
+	b := newBackfill(t, &fakeOpenCost{}, store, 1,
+		app("prod-web", exporter.Destination{Name: "eks-prod", Namespace: "shop"}),
+		app("far", exporter.Destination{Name: "eks-far", Namespace: "far"})).PruneRemote().WithScope(unsettledScope{waited: &waited})
+	result := runBackfill(t, b)
+
+	assert.Equal(t, 1, waited, "it waits for the first read before it places an Application")
+	assert.Equal(t, Result{Failed: 2}, result, "not known to be elsewhere, so not remote: the run is retried")
+	assert.Equal(t, []models.AppRef{{Namespace: "argocd", Name: "prod-web"}}, refs(store), "and nothing is deleted")
 }
 
 func TestRun_AFailedDeleteIsRetried(t *testing.T) {
