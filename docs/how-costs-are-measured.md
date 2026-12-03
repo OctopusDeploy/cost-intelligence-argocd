@@ -50,7 +50,7 @@ An application with thousands of short-lived pods, such as CI jobs, lists them g
 | Figure | Meaning |
 |---|---|
 | Monthly cost | The application's Kubernetes cost per month, plus its [cloud services estimate](installation.md#optional-cloud-service-costs) when CI pushes one. |
-| This month | The calendar month (UTC), which is what the cloud bill covers: the large figure is the month projected, the detail what the application has cost so far. Both come from the [daily history](#trends), so pods that no longer exist count. Shown once there is history. |
+| This month | The calendar month (UTC), which is what the cloud bill covers: the large figure is the month projected, the detail what the application has cost so far. Both come from the [daily history](#trends), so pods that no longer exist count. Shown once there is history. The day an application was created covers only the hours it ran, so it is not counted as a whole day: until the application has its first whole day, the projection extrapolates the cost recorded so far from the hours it covers and is marked as an estimate. |
 | Since last sync | The change in Kubernetes cost from the measurement at the previous sync. Empty for a measurement at install, which has no sync to compare with. |
 | Idle spend | The part of the monthly CPU and memory cost paid for requested capacity the pods did not use: per pod, `cost x (request - usage) / request`, and nothing for a pod using at least its request. |
 | Pricing | Whether OpenCost prices resources with your cloud provider's prices (Real) or public list prices (Estimated). Unknown when the service cannot ask OpenCost. |

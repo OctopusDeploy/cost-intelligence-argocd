@@ -781,8 +781,8 @@ func (p *PostgresCostStorage) SaveDailyCosts(
 	query := `
 	INSERT INTO cost_daily
 	(application_namespace, application_name, day, deployment_namespace, scope,
-	 total_cost, cpu_cost, memory_cost, network_cost, storage_cost, recorded_at)
-	VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8, $9, $10, NOW())
+	 total_cost, cpu_cost, memory_cost, network_cost, storage_cost, coverage_hours, recorded_at)
+	VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, 0), NOW())
 	ON CONFLICT (application_namespace, application_name, day) DO UPDATE SET
 		deployment_namespace = EXCLUDED.deployment_namespace,
 		scope = EXCLUDED.scope,
@@ -791,6 +791,7 @@ func (p *PostgresCostStorage) SaveDailyCosts(
 		memory_cost = EXCLUDED.memory_cost,
 		network_cost = EXCLUDED.network_cost,
 		storage_cost = EXCLUDED.storage_cost,
+		coverage_hours = EXCLUDED.coverage_hours,
 		recorded_at = EXCLUDED.recorded_at
 	`
 	stmt, err := tx.PrepareContext(ctx, query)
@@ -801,7 +802,7 @@ func (p *PostgresCostStorage) SaveDailyCosts(
 
 	for _, day := range days {
 		if _, err := stmt.ExecContext(ctx, app.Namespace, app.Name, day.Date, namespace, scope,
-			day.TotalCost, day.CPUCost, day.MemoryCost, day.NetworkCost, day.StorageCost); err != nil {
+			day.TotalCost, day.CPUCost, day.MemoryCost, day.NetworkCost, day.StorageCost, day.CoverageHours); err != nil {
 			return fmt.Errorf("failed to save daily cost for %s: %w", day.Date, err)
 		}
 	}
@@ -816,7 +817,8 @@ func (p *PostgresCostStorage) GetDailyCosts(
 	ctx context.Context, app models.AppRef, scope, from, to string,
 ) ([]models.DailyCost, error) {
 	query := `
-	SELECT to_char(day, 'YYYY-MM-DD'), total_cost, cpu_cost, memory_cost, network_cost, storage_cost
+	SELECT to_char(day, 'YYYY-MM-DD'), total_cost, cpu_cost, memory_cost, network_cost, storage_cost,
+	       COALESCE(coverage_hours, 0)
 	FROM cost_daily
 	WHERE application_namespace = $1 AND application_name = $2 AND scope = $3
 	  AND day BETWEEN $4::date AND $5::date
@@ -832,7 +834,7 @@ func (p *PostgresCostStorage) GetDailyCosts(
 	result := []models.DailyCost{}
 	for rows.Next() {
 		var day models.DailyCost
-		if err := rows.Scan(&day.Date, &day.TotalCost, &day.CPUCost, &day.MemoryCost, &day.NetworkCost, &day.StorageCost); err != nil {
+		if err := rows.Scan(&day.Date, &day.TotalCost, &day.CPUCost, &day.MemoryCost, &day.NetworkCost, &day.StorageCost, &day.CoverageHours); err != nil {
 			return nil, fmt.Errorf("failed to scan daily cost row: %w", err)
 		}
 		result = append(result, day)

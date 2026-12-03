@@ -869,7 +869,7 @@ func TestParseDailyTimeSeries_TotalIsTheSumOfItsParts(t *testing.T) {
 	t.Parallel()
 
 	end := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
-	got := parseDailyTimeSeries(AllocationResponse{Data: []map[string]AllocationData{{"web-1": roundedAllocation(end)}}})
+	got := parseDailyTimeSeries(AllocationResponse{Data: []map[string]AllocationData{{"web-1": roundedAllocation(end)}}}, end.AddDate(0, 0, 2))
 	require.Len(t, got, 1)
 
 	assert.InDelta(t, got[0].CPUCost+got[0].MemoryCost, got[0].TotalCost, 1e-12)
@@ -886,10 +886,34 @@ func TestParseDailyTimeSeries_SkipsConsolidatedBuckets(t *testing.T) {
 	got := parseDailyTimeSeries(AllocationResponse{Data: []map[string]AllocationData{
 		{"web": {Start: month, End: month.AddDate(0, 1, 0), CPUCost: 30}},
 		{"web": {Start: day, End: day.Add(24 * time.Hour), CPUCost: 1}},
-	}})
+	}}, day.AddDate(0, 0, 2))
 
 	require.Len(t, got, 1)
 	assert.Equal(t, "2026-11-17", got[0].Date)
+}
+
+// The hours a day's cost covers run from the first time its workload ran to the end of the day, so the
+// day an application was created is told from a whole one.
+func TestParseDailyTimeSeries_CoverageIsTheHoursFromTheFirstActivityToTheEndOfTheDay(t *testing.T) {
+	t.Parallel()
+
+	day := func(d int, h, m int) time.Time { return time.Date(2026, 11, d, h, m, 0, 0, time.UTC) }
+	now := day(20, 15, 0)
+	got := parseDailyTimeSeries(AllocationResponse{Data: []map[string]AllocationData{
+		{"web": {Start: day(17, 15, 0), End: day(18, 0, 0), CPUCost: 1}}, // created at 15:00
+		{"web": {Start: day(18, 0, 0), End: day(19, 0, 0), CPUCost: 1}},  // a whole day
+		{"job": {Start: day(19, 2, 0), End: day(19, 2, 5), CPUCost: 1}},  // a CronJob run at 02:00
+		{"web": {Start: day(20, 0, 0), End: day(20, 15, 0), CPUCost: 1}}, // today, to now
+	}}, now)
+
+	hours := map[string]float64{}
+	for _, d := range got {
+		hours[d.Date] = d.CoverageHours
+	}
+	assert.InDelta(t, 9, hours["2026-11-17"], 1e-9, "from 15:00 to midnight")
+	assert.InDelta(t, 24, hours["2026-11-18"], 1e-9)
+	assert.InDelta(t, 22, hours["2026-11-19"], 1e-9, "a job that ran at 02:00 covers the day from then on")
+	assert.InDelta(t, 15, hours["2026-11-20"], 1e-9, "today: from the first activity to now")
 }
 
 func TestParseChargebackEntries_Efficiency(t *testing.T) {

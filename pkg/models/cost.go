@@ -306,6 +306,10 @@ type DailyCost struct {
 	MemoryCost  float64 `json:"memoryCost"`
 	NetworkCost float64 `json:"networkCost"`
 	StorageCost float64 `json:"storageCost"`
+	// CoverageHours is how many hours of the day the cost covers: from the first time the workload ran
+	// that day to the end of the day (or to now, for today). Under 24 for the day an application was
+	// created, which costs less than a whole day. 0 when unknown (a day recorded before this was kept).
+	CoverageHours float64 `json:"coverageHours,omitempty"`
 }
 
 // DailyProgress is how far an application's daily cost history has been recorded.

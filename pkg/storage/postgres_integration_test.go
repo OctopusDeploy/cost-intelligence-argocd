@@ -922,6 +922,32 @@ func TestDailyCosts_RoundTripPerApplicationScopeAndRange(t *testing.T) {
 	assert.Equal(t, []models.DailyCost{day("2026-09-01", 3)}, got)
 }
 
+func TestDailyCosts_KeepTheHoursADayCovers(t *testing.T) {
+	truncate(t)
+	ctx := context.Background()
+
+	require.NoError(t, testStorage.SaveDailyCosts(ctx, teamAWeb, "web-a", models.ScopeApplication, []models.DailyCost{
+		{Date: "2026-09-01", TotalCost: 9, CoverageHours: 9},
+		{Date: "2026-09-02", TotalCost: 24, CoverageHours: 24},
+		{Date: "2026-09-03", TotalCost: 5}, // coverage unknown
+	}))
+
+	got, err := testStorage.GetDailyCosts(ctx, teamAWeb, models.ScopeApplication, "2026-09-01", "2026-09-03")
+	require.NoError(t, err)
+	require.Len(t, got, 3)
+	assert.InDelta(t, 9, got[0].CoverageHours, 1e-9)
+	assert.InDelta(t, 24, got[1].CoverageHours, 1e-9)
+	assert.Zero(t, got[2].CoverageHours, "unknown reads as 0, which is a whole day")
+
+	// Recording the day again replaces its coverage as well.
+	require.NoError(t, testStorage.SaveDailyCosts(ctx, teamAWeb, "web-a", models.ScopeApplication,
+		[]models.DailyCost{{Date: "2026-09-01", TotalCost: 12, CoverageHours: 12}}))
+	got, err = testStorage.GetDailyCosts(ctx, teamAWeb, models.ScopeApplication, "2026-09-01", "2026-09-01")
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.InDelta(t, 12, got[0].CoverageHours, 1e-9)
+}
+
 func TestDailyProgress_IsKeptPerApplication(t *testing.T) {
 	truncate(t)
 	ctx := context.Background()

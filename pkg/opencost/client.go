@@ -1704,7 +1704,7 @@ func (c *Client) GetDailyTimeSeries(
 	if resources != nil {
 		result = ownedControllers(result, namespace, resources)
 	}
-	return parseDailyTimeSeries(result), nil
+	return parseDailyTimeSeries(result, time.Now()), nil
 }
 
 // ownedControllers keeps the controller allocations the resources own. A day on which none of them
@@ -1736,7 +1736,25 @@ func ownedControllers(resp AllocationResponse, namespace string, resources model
 // period, which must not be stored as the cost of its first day.
 const maxDailySpan = 25 * time.Hour
 
-func parseDailyTimeSeries(resp AllocationResponse) []models.DailyCost {
+// coverageHours is how long a day's cost covers: from the first time its workload ran to the end of the
+// day, or to now when the day is not over. The start, not the activity, is what tells the day an
+// application was created from any other: a CronJob runs for minutes a day, every day.
+func coverageHours(first time.Time, date string, now time.Time) float64 {
+	day, err := time.Parse(time.DateOnly, date)
+	if err != nil || first.IsZero() {
+		return 0
+	}
+	end := day.AddDate(0, 0, 1)
+	if now.Before(end) {
+		end = now
+	}
+	if first.Before(day) {
+		first = day
+	}
+	return max(min(end.Sub(first).Hours(), 24), 0)
+}
+
+func parseDailyTimeSeries(resp AllocationResponse, now time.Time) []models.DailyCost {
 	dailyCosts := make([]models.DailyCost, 0, len(resp.Data))
 
 	for _, allocations := range resp.Data {
@@ -1770,6 +1788,8 @@ func parseDailyTimeSeries(resp AllocationResponse) []models.DailyCost {
 			MemoryCost:  totalMem,
 			NetworkCost: totalNetwork,
 			StorageCost: totalStorage,
+
+			CoverageHours: coverageHours(first, date, now.UTC()),
 		})
 	}
 
