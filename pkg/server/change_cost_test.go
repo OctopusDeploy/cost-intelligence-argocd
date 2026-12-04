@@ -1,0 +1,262 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/OctopusDeploy/cost-intelligence-argocd/pkg/exporter"
+	"github.com/OctopusDeploy/cost-intelligence-argocd/pkg/models"
+	"github.com/OctopusDeploy/cost-intelligence-argocd/pkg/opencost"
+	"github.com/OctopusDeploy/cost-intelligence-argocd/pkg/storage"
+)
+
+const changeCostPath = "/api/cost-analysis/redis/change-cost"
+
+// redisScaledUp is a change that runs redis on two replicas instead of one.
+var redisScaledUp = `{
+  "base": [{"kind": "Deployment", "name": "redis", "replicas": 1, "containers": [{"name": "redis", "requests": {"cpuCores": 0.5, "memoryBytes": 1073741824}}]}],
+  "head": [{"kind": "Deployment", "name": "redis", "replicas": 2, "containers": [{"name": "redis", "requests": {"cpuCores": 0.5, "memoryBytes": 1073741824}}]}]
+}`
+
+// changeCostOpenCost answers OpenCost's container allocations for the argocd namespace with redis's
+// pod, charged $0.02 a core-hour and $0.005 a GiB-hour, or with nothing when empty; and the cluster's
+// rate, $0.03 and $0.004. It records the aggregations it is asked for.
+type changeCostOpenCost struct {
+	mu         sync.Mutex
+	aggregates []string
+	empty      bool
+	fail       bool
+}
+
+func (o *changeCostOpenCost) serve(w http.ResponseWriter, r *http.Request) {
+	o.mu.Lock()
+	o.aggregates = append(o.aggregates, r.URL.Query().Get("aggregate"))
+	o.mu.Unlock()
+	if o.fail {
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	data := map[string]opencost.AllocationData{}
+	switch {
+	case r.URL.Query().Get("aggregate") == "namespace":
+		data["shop"] = opencost.AllocationData{CPUCoreHours: 10, CPUCost: 0.3, RAMByteHours: 10 << 30, RAMCost: 0.04}
+	case !o.empty:
+		data["redis-1/redis"] = opencost.AllocationData{
+			Minutes: 1440, CPUCoreRequestAverage: 0.5, CPUCoreUsageAverage: 0.1, CPUCoreHours: 12, CPUCost: 0.24,
+			RAMByteRequestAverage: 1 << 30, RAMByteUsageAverage: 256 << 20, RAMByteHours: 24 << 30, RAMCost: 0.12,
+			Properties: opencost.AllocationProperties{Pod: "redis-1", Container: "redis", ControllerKind: "deployment", Controller: "redis"},
+		}
+	}
+	_ = json.NewEncoder(w).Encode(opencost.AllocationResponse{Code: 200, Data: []map[string]opencost.AllocationData{data}})
+}
+
+func (o *changeCostOpenCost) asked() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.Clone(o.aggregates)
+}
+
+func newChangeCostServer(t *testing.T, record *models.CostActual, recordErr error, oc *changeCostOpenCost, opts ...Option) *CostAPIServer {
+	t.Helper()
+	store := &mockStorage{getLatestActualFn: func(context.Context, models.AppRef) (*models.CostActual, error) {
+		return record, recordErr
+	}}
+	return newScopedTestServer(t, store, oc.serve, opts...)
+}
+
+func postChange(t *testing.T, srv *CostAPIServer, body string) (*models.ChangeCost, int, string) {
+	t.Helper()
+	rr := doRequest(t, srv, http.MethodPost, changeCostPath, []byte(body))
+	if rr.Code != http.StatusOK {
+		return nil, rr.Code, rr.Body.String()
+	}
+	var got models.ChangeCost
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &got))
+	return &got, rr.Code, rr.Body.String()
+}
+
+func TestHandlePostChangeCost_PricesAgainstTheApplicationsOwnMeasurement(t *testing.T) {
+	t.Parallel()
+
+	oc := &changeCostOpenCost{}
+	srv := newChangeCostServer(t, redisRecord("r1", 9.55, 0.63, true), nil, oc)
+
+	got, code, body := postChange(t, srv, redisScaledUp)
+
+	require.Equal(t, http.StatusOK, code, body)
+	assert.Equal(t, models.ScopeApplication, got.Scope)
+	require.NotNil(t, got.CurrentMonthly)
+	assert.InDelta(t, 0.63, *got.CurrentMonthly, 1e-9, "the application's share, not the namespace's $9.55")
+	require.Len(t, got.Workloads, 1)
+	assert.Equal(t, models.BasisMeasured, got.Workloads[0].Basis)
+	// $0.02 × 0.5 cores + $0.005 × 1 GiB = $0.015 a pod-hour, one more pod for 720 hours.
+	assert.InDelta(t, 10.8, got.MonthlyChange, 1e-9)
+	assert.Equal(t, []string{"pod,container"}, oc.asked(), "the cluster's rate is not needed")
+}
+
+func TestHandlePostChangeCost_NoBaselineFromANamespaceRecord(t *testing.T) {
+	t.Parallel()
+
+	srv := newChangeCostServer(t, redisRecord("r1", 9.55, 0, false), nil, &changeCostOpenCost{})
+
+	got, code, body := postChange(t, srv, redisScaledUp)
+
+	require.Equal(t, http.StatusOK, code, body)
+	assert.Equal(t, models.ScopeNamespace, got.Scope)
+	assert.Nil(t, got.CurrentMonthly, "a namespace's cost is no baseline for one application's change")
+	require.Len(t, got.Workloads, 1)
+	assert.Equal(t, models.BasisNamespace, got.Workloads[0].Basis, "without its controllers no pod is known to be the app's")
+}
+
+func TestHandlePostChangeCost_FallsBackToTheClusterRate(t *testing.T) {
+	t.Parallel()
+
+	oc := &changeCostOpenCost{empty: true}
+	srv := newChangeCostServer(t, redisRecord("r1", 9.55, 0.63, true), nil, oc)
+
+	got, code, body := postChange(t, srv, redisScaledUp)
+
+	require.Equal(t, http.StatusOK, code, body)
+	require.Len(t, got.Workloads, 1)
+	assert.Equal(t, models.BasisCluster, got.Workloads[0].Basis)
+	// $0.03 × 0.5 + $0.004 × 1 = $0.019 a pod-hour.
+	assert.InDelta(t, 13.68, got.MonthlyChange, 1e-9)
+	assert.Equal(t, []string{"pod,container", "namespace"}, oc.asked())
+}
+
+func TestHandlePostChangeCost_AnApplicationNotMeasuredYet(t *testing.T) {
+	t.Parallel()
+
+	lister := stubApplications{apps: []exporter.Application{{
+		Ref:         models.AppRef{Namespace: "argocd", Name: "redis"},
+		Destination: exporter.Destination{Server: exporter.LocalServer, Namespace: "argocd"},
+		Workloads:   redisControllers,
+	}}}
+	srv := newChangeCostServer(t, nil, storage.ErrNotFound, &changeCostOpenCost{}, WithApplications(lister))
+
+	got, code, body := postChange(t, srv, redisScaledUp)
+
+	require.Equal(t, http.StatusOK, code, body)
+	assert.Empty(t, got.Scope)
+	assert.Nil(t, got.CurrentMonthly)
+	require.Len(t, got.Workloads, 1)
+	assert.Equal(t, models.BasisMeasured, got.Workloads[0].Basis, "the Application's own workloads say which pods are its")
+}
+
+func TestHandlePostChangeCost_NotFoundWithoutARecordOrAnApplication(t *testing.T) {
+	t.Parallel()
+
+	for name, opts := range map[string][]Option{
+		"no lister":            nil,
+		"not in Argo CD":       {WithApplications(stubApplications{})},
+		"no destination given": {WithApplications(stubApplications{apps: []exporter.Application{{Ref: models.AppRef{Namespace: "argocd", Name: "redis"}}}})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			oc := &changeCostOpenCost{}
+			srv := newChangeCostServer(t, nil, storage.ErrNotFound, oc, opts...)
+
+			_, code, _ := postChange(t, srv, redisScaledUp)
+
+			assert.Equal(t, http.StatusNotFound, code)
+			assert.Empty(t, oc.asked())
+		})
+	}
+}
+
+func TestHandlePostChangeCost_ApplicationsOnAnotherClusterAreNotEstimated(t *testing.T) {
+	t.Parallel()
+
+	lister := stubApplications{apps: []exporter.Application{{
+		Ref:         models.AppRef{Namespace: "argocd", Name: "redis"},
+		Destination: exporter.Destination{Server: "https://eu.example.com", Namespace: "argocd"},
+	}}}
+	oc := &changeCostOpenCost{}
+	srv := newChangeCostServer(t, redisRecord("r1", 9.55, 0.63, true), nil, oc, WithApplications(lister))
+
+	got, code, body := postChange(t, srv, redisScaledUp)
+
+	require.Equal(t, http.StatusOK, code, body)
+	assert.Contains(t, got.NotEstimated, "another cluster")
+	assert.Empty(t, got.Workloads)
+	assert.Nil(t, got.CurrentMonthly)
+	assert.Empty(t, oc.asked(), "OpenCost is not asked about another cluster's namespace")
+}
+
+func TestHandlePostChangeCost_StillPricesWhenTheApplicationsCannotBeListed(t *testing.T) {
+	t.Parallel()
+
+	lister := stubApplications{err: errors.New("forbidden")}
+	srv := newChangeCostServer(t, redisRecord("r1", 9.55, 0.63, true), nil, &changeCostOpenCost{}, WithApplications(lister))
+
+	got, code, body := postChange(t, srv, redisScaledUp)
+
+	require.Equal(t, http.StatusOK, code, body)
+	require.Len(t, got.Workloads, 1)
+}
+
+func TestHandlePostChangeCost_RejectsABadChange(t *testing.T) {
+	t.Parallel()
+
+	for name, body := range map[string]string{
+		"not JSON":        `{`,
+		"an unknown kind": `{"head": [{"kind": "Pod", "name": "x", "containers": []}]}`,
+		"too large":       `{"head": [], "padding": "` + strings.Repeat("a", maxChangeCostBytes) + `"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			oc := &changeCostOpenCost{}
+			srv := newChangeCostServer(t, redisRecord("r1", 9.55, 0.63, true), nil, oc)
+
+			_, code, _ := postChange(t, srv, body)
+
+			assert.Equal(t, http.StatusBadRequest, code)
+			assert.Empty(t, oc.asked())
+		})
+	}
+}
+
+func TestHandlePostChangeCost_ReportsFailures(t *testing.T) {
+	t.Parallel()
+
+	t.Run("storage", func(t *testing.T) {
+		t.Parallel()
+		srv := newChangeCostServer(t, nil, errors.New("connection refused"), &changeCostOpenCost{})
+		_, code, _ := postChange(t, srv, redisScaledUp)
+		assert.Equal(t, http.StatusInternalServerError, code)
+	})
+	t.Run("OpenCost", func(t *testing.T) {
+		t.Parallel()
+		srv := newChangeCostServer(t, redisRecord("r1", 9.55, 0.63, true), nil, &changeCostOpenCost{fail: true})
+		_, code, _ := postChange(t, srv, redisScaledUp)
+		assert.Equal(t, http.StatusInternalServerError, code)
+	})
+}
+
+// The stored cloud estimate is the one a push to /cloud-estimate replaces; a change must leave it.
+func TestHandlePostChangeCost_LeavesTheStoredEstimate(t *testing.T) {
+	t.Parallel()
+
+	var writes int
+	store := &mockStorage{
+		getLatestActualFn: func(context.Context, models.AppRef) (*models.CostActual, error) {
+			return redisRecord("r1", 9.55, 0.63, true), nil
+		},
+		saveCloudEstimateFn: func(context.Context, models.AppRef, *models.CloudServiceEstimate) error { writes++; return nil },
+	}
+	srv := newScopedTestServer(t, store, (&changeCostOpenCost{}).serve)
+
+	rr := doRequest(t, srv, http.MethodPost, changeCostPath, []byte(redisScaledUp))
+
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	assert.Zero(t, writes)
+}
