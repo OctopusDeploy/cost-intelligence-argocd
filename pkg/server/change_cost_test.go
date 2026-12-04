@@ -265,9 +265,25 @@ func TestHandlePostChangeCost_TheLiveApplicationWinsOverItsRecord(t *testing.T) 
 		require.Len(t, got.Workloads, 1)
 		assert.Equal(t, models.BasisMeasured, got.Workloads[0].Basis, "redis's pods are the live app's")
 	})
+	t.Run("an application that isn't listed keeps its record", func(t *testing.T) {
+		t.Parallel()
+		other := exporter.Application{
+			Ref:         models.AppRef{Namespace: "argocd", Name: "web"},
+			Destination: exporter.Destination{Server: exporter.LocalServer, Namespace: "argocd"},
+			Workloads:   models.ManagedResources{},
+		}
+		srv := newChangeCostServer(t, redisRecord("r1", 9.55, 0.63, true), nil, &changeCostOpenCost{}, WithApplications(stubApplications{apps: []exporter.Application{other}}))
+
+		got, code, body := postChange(t, srv, redisScaledUp)
+
+		require.Equal(t, http.StatusOK, code, body)
+		require.Len(t, got.Workloads, 1)
+		assert.Equal(t, models.BasisMeasured, got.Workloads[0].Basis, "the record shows which pods are redis's")
+	})
 	t.Run("no longer listing a workload of the record", func(t *testing.T) {
 		t.Parallel()
-		// redis moved to another application of the namespace: its pods are no longer this app's.
+		// redis moved to another application of the namespace, or Argo CD lists no workloads for the
+		// app: an empty list means it owns no pods, so another application's never price its change.
 		live := exporter.Application{
 			Ref:         models.AppRef{Namespace: "argocd", Name: "redis"},
 			Destination: exporter.Destination{Server: exporter.LocalServer, Namespace: "argocd"},
