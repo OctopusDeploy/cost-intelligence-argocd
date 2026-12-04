@@ -246,6 +246,41 @@ func TestHandlePostChangeCost_TheLiveApplicationWinsOverItsRecord(t *testing.T) 
 		require.Equal(t, http.StatusOK, code, body)
 		assert.Equal(t, []string{`namespace:"cache"`}, oc.filtered())
 	})
+	t.Run("the same namespace with other workloads", func(t *testing.T) {
+		t.Parallel()
+		// The record predates the app taking over redis: it still lists old, which redis's pods aren't.
+		record := redisRecord("r1", 9.55, 0.63, true)
+		record.App.Controllers = nil
+		record.App.Pods = []models.PodCost{{Name: "old-1", Controller: "old"}}
+		live := exporter.Application{
+			Ref:         models.AppRef{Namespace: "argocd", Name: "redis"},
+			Destination: exporter.Destination{Server: exporter.LocalServer, Namespace: "argocd"},
+			Workloads:   models.ManagedResources{{Kind: "Deployment", Name: "redis", Namespace: "argocd"}},
+		}
+		srv := newChangeCostServer(t, record, nil, &changeCostOpenCost{}, WithApplications(stubApplications{apps: []exporter.Application{live}}))
+
+		got, code, body := postChange(t, srv, redisScaledUp)
+
+		require.Equal(t, http.StatusOK, code, body)
+		require.Len(t, got.Workloads, 1)
+		assert.Equal(t, models.BasisMeasured, got.Workloads[0].Basis, "redis's pods are the live app's")
+	})
+	t.Run("no longer listing a workload of the record", func(t *testing.T) {
+		t.Parallel()
+		// redis moved to another application of the namespace: its pods are no longer this app's.
+		live := exporter.Application{
+			Ref:         models.AppRef{Namespace: "argocd", Name: "redis"},
+			Destination: exporter.Destination{Server: exporter.LocalServer, Namespace: "argocd"},
+			Workloads:   models.ManagedResources{},
+		}
+		srv := newChangeCostServer(t, redisRecord("r1", 9.55, 0.63, true), nil, &changeCostOpenCost{}, WithApplications(stubApplications{apps: []exporter.Application{live}}))
+
+		got, code, body := postChange(t, srv, redisScaledUp)
+
+		require.Equal(t, http.StatusOK, code, body)
+		require.Len(t, got.Workloads, 1)
+		assert.Equal(t, models.BasisNamespace, got.Workloads[0].Basis, "another application's pods don't price this one's change")
+	})
 }
 
 func TestHandlePostChangeCost_PricesWithoutTheClusterRateWhenItCannotBeRead(t *testing.T) {

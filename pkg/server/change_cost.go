@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -101,9 +102,9 @@ func (s *CostAPIServer) handlePostChangeCost(w http.ResponseWriter, r *http.Requ
 }
 
 // changeTarget is the namespace a change is priced in and the resources that show which of its pods
-// are the application's. The live Application decides both when it names them, as the record may
-// predate a move to another namespace; the record fills in what it leaves out. Neither comes from
-// the caller. It reports an application deploying to another cluster, which is never priced, and
+// are the application's. The live Application decides both, as the record may predate a move to
+// another namespace or a workload changing hands; the record fills in a namespace it leaves out and
+// stands in for an Application that isn't listed. Neither comes from the caller. It reports an application deploying to another cluster, which is never priced, and
 // fails when the Applications can't be listed, as a record alone can't show that the application still
 // deploys here. An empty namespace means the application is unknown.
 func (s *CostAPIServer) changeTarget(ctx context.Context, app models.AppRef, record *models.CostActual) (changecost.Input, bool, error) {
@@ -126,12 +127,10 @@ func (s *CostAPIServer) changeTarget(ctx context.Context, app models.AppRef, rec
 		if !a.Destination.Local() {
 			return changecost.Input{}, true, nil
 		}
-		if a.Destination.Namespace != "" && a.Destination.Namespace != in.Namespace {
-			in.Namespace = a.Destination.Namespace
-			in.App = a.Workloads
-		} else if in.App == nil {
-			in.App = a.Workloads
-		}
+		in.Namespace = cmp.Or(a.Destination.Namespace, in.Namespace)
+		// Its status lists the workloads it deploys now, which the record may predate: one taken over
+		// from another application, or one now another application's.
+		in.App = a.Workloads
 		break
 	}
 	return in, false, nil
