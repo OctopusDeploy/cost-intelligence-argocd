@@ -156,8 +156,8 @@ func (c *Client) logf(format string, args ...any) {
 	}
 }
 
-// monthHours is the length of the month costs are projected onto: 30 days.
-const monthHours = 30 * 24
+// MonthHours is the length of the month costs are projected onto: 30 days.
+const MonthHours = 30 * 24
 
 // defaultMonthlyFactor projects a full 24h window onto a 30-day month. It applies when
 // OpenCost does not say which period it measured.
@@ -171,7 +171,7 @@ func monthlyFactor(start, end time.Time) float64 {
 	if start.IsZero() || end.IsZero() || !end.After(start) {
 		return defaultMonthlyFactor
 	}
-	return monthHours / end.Sub(start).Hours()
+	return MonthHours / end.Sub(start).Hours()
 }
 
 // MinMeasuredPeriod is the least OpenCost data a cost is projected from. OpenCost rounds costs to
@@ -419,37 +419,73 @@ func (c *Client) podAllocations(ctx context.Context, namespace string, startTime
 // GetContainerAllocations returns every container of every pod in a namespace over the last 24
 // hours, with its requests, limits, usage and cost.
 func (c *Client) GetContainerAllocations(ctx context.Context, namespace string) ([]models.ContainerAllocation, error) {
-	startTime, endTime := last24h()
-
 	params := url.Values{}
-	params.Add("window", windowParam(startTime, endTime))
 	params.Add("aggregate", "pod,container")
 	params.Add("filter", fmt.Sprintf("namespace:%q", namespace))
+	result, err := c.lastDay(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	return parseContainerAllocations(result), nil
+}
+
+// GetClusterRate returns what OpenCost charged, on average over the last day, per CPU core-hour and
+// per byte-hour of memory across the cluster's namespaces, idle cost and negative costs left out. It
+// is false when it charged nothing for either.
+func (c *Client) GetClusterRate(ctx context.Context) (models.Rate, bool, error) {
+	params := url.Values{}
+	params.Add("aggregate", "namespace")
+	result, err := c.lastDay(ctx, params)
+	if err != nil {
+		return models.Rate{}, false, err
+	}
+	var cpuCost, coreHours, ramCost, byteHours float64
+	for _, allocations := range result.Data {
+		for key, alloc := range allocations {
+			if isVirtualAllocation(key) || alloc.CPUCost < 0 || alloc.RAMCost < 0 {
+				continue
+			}
+			cpuCost += alloc.CPUCost
+			coreHours += alloc.CPUCoreHours
+			ramCost += alloc.RAMCost
+			byteHours += alloc.RAMByteHours
+		}
+	}
+	if coreHours <= 0 || byteHours <= 0 || cpuCost <= 0 || ramCost <= 0 {
+		return models.Rate{}, false, nil
+	}
+	return models.Rate{CPUPerCoreHour: cpuCost / coreHours, RAMPerByteHour: ramCost / byteHours}, true, nil
+}
+
+// lastDay asks OpenCost for its allocations over the last 24 hours, with params.
+func (c *Client) lastDay(ctx context.Context, params url.Values) (AllocationResponse, error) {
+	startTime, endTime := last24h()
+	params.Set("window", windowParam(startTime, endTime))
 
 	requestURL := fmt.Sprintf("%s/allocation?%s", c.baseURL, params.Encode())
 	c.logf("DEBUG opencost GET %s", requestURL)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, http.NoBody)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
+		return AllocationResponse{}, fmt.Errorf("failed to create request: %w", err)
 	}
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("opencost request failed: %w", err)
+		return AllocationResponse{}, fmt.Errorf("opencost request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("opencost returned status %d: %s", resp.StatusCode, string(body))
+		return AllocationResponse{}, fmt.Errorf("opencost returned status %d: %s", resp.StatusCode, string(body))
 	}
 
 	var result AllocationResponse
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, fmt.Errorf("failed to decode opencost response: %w", err)
+		return AllocationResponse{}, fmt.Errorf("failed to decode opencost response: %w", err)
 	}
-	return parseContainerAllocations(result), nil
+	return result, nil
 }
 
 // parseContainerAllocations keeps the allocations that are a real container of a real pod.
@@ -467,6 +503,8 @@ func parseContainerAllocations(resp AllocationResponse) []models.ContainerAlloca
 				ControllerKind:  props.ControllerKind,
 				Controller:      props.Controller,
 				Hours:           alloc.Minutes / 60,
+				Start:           alloc.Start,
+				End:             alloc.End,
 				CPURequestCores: alloc.CPUCoreRequestAverage,
 				CPUUsageCores:   alloc.CPUCoreUsageAverage,
 				CPULimitCores:   alloc.CPUCoreLimitAverage,

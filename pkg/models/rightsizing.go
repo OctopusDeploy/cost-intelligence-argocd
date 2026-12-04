@@ -1,13 +1,16 @@
 package models
 
+import "time"
+
 // ContainerAllocation is one container of one pod over a measurement window, as OpenCost reports it.
 type ContainerAllocation struct {
 	Pod            string
 	Container      string
 	ControllerKind string
 	Controller     string
-	// Hours is how long the container ran in the window.
-	Hours float64
+	// Hours is how long the container ran in the window, between Start and End.
+	Hours      float64
+	Start, End time.Time
 	// The averages over the hours it ran: for a request or limit that did not change, its value.
 	CPURequestCores float64
 	CPUUsageCores   float64
