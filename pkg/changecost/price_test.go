@@ -204,6 +204,36 @@ func TestPrice(t *testing.T) {
 			change: models.WorkloadChanged, basis: models.BasisNamespace, monthly: new(0.0125 * 720), autoscaled: true,
 		},
 		{
+			// OpenCost rounds each allocation to five decimals: core-hours with no cost are no rate of $0.
+			name: "runs whose cost rounded to nothing fall back to the namespace's rate",
+			base: []models.WorkloadSpec{deployment("checkout-api", new(1), api)},
+			head: []models.WorkloadSpec{deployment("checkout-api", new(2), api)},
+			in: func(in *Input) {
+				for i := range in.Containers {
+					if in.Containers[i].Controller == "checkout-api" {
+						in.Containers[i].CPUCost = 0
+					}
+				}
+			},
+			// The namespace's CPU rate counts checkout-api's core-hours at $0: $1.52 / 50 core-hours.
+			change: models.WorkloadChanged, basis: models.BasisNamespace, monthly: new((1.52/50*0.5 + 0.01*1) * 720),
+		},
+		{
+			// A run with a negative cost sets no rate, its workload's or its namespace's: ($1.44 + $0.08) / 26
+			// core-hours and ($0.72 + $0.02) / 50 GiB-hours.
+			name: "a negative cost is no rate",
+			base: []models.WorkloadSpec{deployment("checkout-api", new(1), api)},
+			head: []models.WorkloadSpec{deployment("checkout-api", new(2), api)},
+			in: func(in *Input) {
+				for i := range in.Containers {
+					if in.Containers[i].Controller == "checkout-api" {
+						in.Containers[i].RAMCost = -in.Containers[i].RAMCost
+					}
+				}
+			},
+			change: models.WorkloadChanged, basis: models.BasisNamespace, monthly: new((1.52/26*0.5 + 0.74/50*1) * 720),
+		},
+		{
 			// Its runs were charged nothing, so they set no rate: the namespace's is used.
 			name: "runs charged nothing fall back to the namespace's rate",
 			base: []models.WorkloadSpec{deployment("checkout-api", new(1), api)},
@@ -301,6 +331,42 @@ func TestPrice_SkipsWorkloadsOutsideTheApplicationsNamespace(t *testing.T) {
 	assert.Equal(t, "checkout-worker", got.Workloads[0].Name)
 }
 
+func TestPrice_PairsWorkloadsByNamespaceToo(t *testing.T) {
+	t.Parallel()
+
+	api := container("api", 0.5, 1)
+	inApp := deployment("checkout-api", new(2), api)
+	explicit := inApp
+	explicit.Namespace = ns
+	elsewhere := deployment("checkout-api", new(2), api)
+	elsewhere.Namespace = "security"
+
+	t.Run("the application's namespace, named or not, is one workload", func(t *testing.T) {
+		t.Parallel()
+		got := Price(models.ChangeRequest{Base: []models.WorkloadSpec{inApp}, Head: []models.WorkloadSpec{explicit}}, input())
+		assert.Empty(t, got.Workloads)
+		assert.Empty(t, got.Skipped)
+	})
+	t.Run("one name in two namespaces", func(t *testing.T) {
+		t.Parallel()
+		req := models.ChangeRequest{Head: []models.WorkloadSpec{inApp, elsewhere}}
+		require.NoError(t, Validate(req))
+		got := Price(req, input())
+		require.Len(t, got.Workloads, 1)
+		assert.Equal(t, models.WorkloadAdded, got.Workloads[0].Change)
+		require.Len(t, got.Skipped, 1)
+	})
+	t.Run("moved out of the application's namespace", func(t *testing.T) {
+		t.Parallel()
+		got := Price(models.ChangeRequest{Base: []models.WorkloadSpec{inApp}, Head: []models.WorkloadSpec{elsewhere}}, input())
+		require.Len(t, got.Workloads, 1)
+		assert.Equal(t, models.WorkloadRemoved, got.Workloads[0].Change)
+		require.NotNil(t, got.Workloads[0].MonthlyChange)
+		assert.InDelta(t, -21.6, *got.Workloads[0].MonthlyChange, 1e-9)
+		require.Len(t, got.Skipped, 1, "where it goes is not measured here")
+	})
+}
+
 func TestPrice_SumsTheWorkloadsInOrder(t *testing.T) {
 	t.Parallel()
 
@@ -362,6 +428,8 @@ func TestValidate(t *testing.T) {
 		"a negative request":       {func(r *models.ChangeRequest) { r.Head[0].Containers[0].Requests.CPUCores = -1 }, "request"},
 		"an infinite request":      {func(r *models.ChangeRequest) { r.Head[0].Containers[0].Requests.MemoryBytes = math.Inf(1) }, "request"},
 		"a request not a number":   {func(r *models.ChangeRequest) { r.Head[0].Containers[0].Requests.CPUCores = math.NaN() }, "request"},
+		"an absurd CPU request":    {func(r *models.ChangeRequest) { r.Head[0].Containers[0].Requests.CPUCores = 1e308 }, "request"},
+		"an absurd memory request": {func(r *models.ChangeRequest) { r.Head[0].Containers[0].Requests.MemoryBytes = 1e30 }, "request"},
 		"a container with no name": {func(r *models.ChangeRequest) { r.Head[0].Containers[0].Name = "" }, "container"},
 		"a workload listed twice": {func(r *models.ChangeRequest) {
 			r.Head = append(r.Head, models.WorkloadSpec{Kind: "deployment", Name: "checkout-api"})

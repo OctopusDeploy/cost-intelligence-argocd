@@ -430,8 +430,8 @@ func (c *Client) GetContainerAllocations(ctx context.Context, namespace string) 
 }
 
 // GetClusterRate returns what OpenCost charged, on average over the last day, per CPU core-hour and
-// per byte-hour of memory across the cluster's namespaces, idle cost left out. It is false when it
-// charged nothing for either.
+// per byte-hour of memory across the cluster's namespaces, idle cost and negative costs left out. It
+// is false when it charged nothing for either.
 func (c *Client) GetClusterRate(ctx context.Context) (models.Rate, bool, error) {
 	params := url.Values{}
 	params.Add("aggregate", "namespace")
@@ -442,7 +442,7 @@ func (c *Client) GetClusterRate(ctx context.Context) (models.Rate, bool, error) 
 	var cpuCost, coreHours, ramCost, byteHours float64
 	for _, allocations := range result.Data {
 		for key, alloc := range allocations {
-			if isVirtualAllocation(key) {
+			if isVirtualAllocation(key) || alloc.CPUCost < 0 || alloc.RAMCost < 0 {
 				continue
 			}
 			cpuCost += alloc.CPUCost
@@ -451,7 +451,7 @@ func (c *Client) GetClusterRate(ctx context.Context) (models.Rate, bool, error) 
 			byteHours += alloc.RAMByteHours
 		}
 	}
-	if coreHours <= 0 || byteHours <= 0 {
+	if coreHours <= 0 || byteHours <= 0 || cpuCost <= 0 || ramCost <= 0 {
 		return models.Rate{}, false, nil
 	}
 	return models.Rate{CPUPerCoreHour: cpuCost / coreHours, RAMPerByteHour: ramCost / byteHours}, true, nil

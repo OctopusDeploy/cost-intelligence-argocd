@@ -29,6 +29,10 @@ func (s *CostAPIServer) handlePostChangeCost(w http.ResponseWriter, r *http.Requ
 	r.Body = http.MaxBytesReader(w, r.Body, maxChangeCostBytes)
 	var req models.ChangeRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
+			writeError(w, r, http.StatusRequestEntityTooLarge, "the change is larger than 1 MiB")
+			return
+		}
 		writeError(w, r, http.StatusBadRequest, "invalid change: "+err.Error())
 		return
 	}
@@ -47,7 +51,12 @@ func (s *CostAPIServer) handlePostChangeCost(w http.ResponseWriter, r *http.Requ
 		record = nil
 	}
 
-	target, remote := s.changeTarget(r.Context(), app, record)
+	target, remote, err := s.changeTarget(r.Context(), app, record)
+	if err != nil {
+		s.logger.Printf("Error listing Applications to estimate a change to %s: %v\n", app, err)
+		writeError(w, r, http.StatusServiceUnavailable, "failed to read the Argo CD Applications")
+		return
+	}
 	if remote {
 		render.JSON(w, r, models.ChangeCost{
 			Workloads: []models.WorkloadChange{}, Skipped: []models.SkippedWorkload{}, NotEstimated: notEstimatedRemote,
@@ -81,7 +90,7 @@ func (s *CostAPIServer) handlePostChangeCost(w http.ResponseWriter, r *http.Requ
 	}
 
 	out := changecost.Price(req, target)
-	if record != nil {
+	if record != nil && record.DeploymentNamespace == target.Namespace {
 		view := record.ForApplication()
 		out.Scope = view.Scope
 		if view.Scope == models.ScopeApplication {
@@ -91,39 +100,41 @@ func (s *CostAPIServer) handlePostChangeCost(w http.ResponseWriter, r *http.Requ
 	render.JSON(w, r, out)
 }
 
-// changeTarget is the namespace a change is priced in and the resources that say which of its pods
-// are the application's: the latest record's, or for an application not measured yet, its live
-// Application's. Neither comes from the caller. It reports an application deploying to another
-// cluster, which is never priced. An empty namespace means the application is unknown.
-func (s *CostAPIServer) changeTarget(ctx context.Context, app models.AppRef, record *models.CostActual) (changecost.Input, bool) {
+// changeTarget is the namespace a change is priced in and the resources that show which of its pods
+// are the application's. The live Application decides both when it names them, as the record may
+// predate a move to another namespace; the record fills in what it leaves out. Neither comes from
+// the caller. It reports an application deploying to another cluster, which is never priced, and
+// fails when the Applications can't be listed, as a record alone can't show that the application still
+// deploys here. An empty namespace means the application is unknown.
+func (s *CostAPIServer) changeTarget(ctx context.Context, app models.AppRef, record *models.CostActual) (changecost.Input, bool, error) {
 	var in changecost.Input
 	if record != nil {
 		in.Namespace = record.DeploymentNamespace
 		in.App = record.MeasuredResources()
 	}
 	if s.applications == nil {
-		return in, false
+		return in, false, nil
 	}
 	apps, err := s.applications.List(ctx)
 	if err != nil {
-		// The record alone still prices the change; only an unmeasured application needs the list.
-		s.logger.Printf("Warning: listing Applications for %s: %v\n", app, err)
-		return in, false
+		return changecost.Input{}, false, err
 	}
 	for _, a := range apps {
 		if a.Ref != app {
 			continue
 		}
 		if !a.Destination.Local() {
-			return changecost.Input{}, true
+			return changecost.Input{}, true, nil
 		}
-		if record == nil {
+		if a.Destination.Namespace != "" && a.Destination.Namespace != in.Namespace {
 			in.Namespace = a.Destination.Namespace
+			in.App = a.Workloads
+		} else if in.App == nil {
 			in.App = a.Workloads
 		}
 		break
 	}
-	return in, false
+	return in, false, nil
 }
 
 func writeError(w http.ResponseWriter, r *http.Request, status int, message string) {

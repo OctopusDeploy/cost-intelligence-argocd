@@ -31,17 +31,20 @@ var redisScaledUp = `{
 // pod, charged $0.02 a core-hour and $0.005 a GiB-hour, or with nothing when empty; and the cluster's
 // rate, $0.03 and $0.004. It records the aggregations it is asked for.
 type changeCostOpenCost struct {
-	mu         sync.Mutex
-	aggregates []string
-	empty      bool
-	fail       bool
+	mu          sync.Mutex
+	aggregates  []string
+	filters     []string
+	empty       bool
+	fail        bool
+	failCluster bool
 }
 
 func (o *changeCostOpenCost) serve(w http.ResponseWriter, r *http.Request) {
 	o.mu.Lock()
 	o.aggregates = append(o.aggregates, r.URL.Query().Get("aggregate"))
+	o.filters = append(o.filters, r.URL.Query().Get("filter"))
 	o.mu.Unlock()
-	if o.fail {
+	if o.fail || (o.failCluster && r.URL.Query().Get("aggregate") == "namespace") {
 		w.WriteHeader(http.StatusBadGateway)
 		return
 	}
@@ -57,6 +60,12 @@ func (o *changeCostOpenCost) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_ = json.NewEncoder(w).Encode(opencost.AllocationResponse{Code: 200, Data: []map[string]opencost.AllocationData{data}})
+}
+
+func (o *changeCostOpenCost) filtered() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.Clone(o.filters)
 }
 
 func (o *changeCostOpenCost) asked() []string {
@@ -192,34 +201,85 @@ func TestHandlePostChangeCost_ApplicationsOnAnotherClusterAreNotEstimated(t *tes
 	assert.Empty(t, oc.asked(), "OpenCost is not asked about another cluster's namespace")
 }
 
-func TestHandlePostChangeCost_StillPricesWhenTheApplicationsCannotBeListed(t *testing.T) {
+// Without the Application list, a stored record can't show that the application still deploys here.
+func TestHandlePostChangeCost_UnavailableWhenTheApplicationsCannotBeListed(t *testing.T) {
 	t.Parallel()
 
 	lister := stubApplications{err: errors.New("forbidden")}
-	srv := newChangeCostServer(t, redisRecord("r1", 9.55, 0.63, true), nil, &changeCostOpenCost{}, WithApplications(lister))
+	oc := &changeCostOpenCost{}
+	srv := newChangeCostServer(t, redisRecord("r1", 9.55, 0.63, true), nil, oc, WithApplications(lister))
+
+	_, code, _ := postChange(t, srv, redisScaledUp)
+
+	assert.Equal(t, http.StatusServiceUnavailable, code)
+	assert.Empty(t, oc.asked())
+}
+
+func TestHandlePostChangeCost_TheLiveApplicationWinsOverItsRecord(t *testing.T) {
+	t.Parallel()
+
+	moved := exporter.Application{
+		Ref:         models.AppRef{Namespace: "argocd", Name: "redis"},
+		Destination: exporter.Destination{Server: exporter.LocalServer, Namespace: "cache"},
+		Workloads:   models.ManagedResources{{Kind: "Deployment", Name: "redis", Namespace: "cache"}},
+	}
+	t.Run("moved to another namespace", func(t *testing.T) {
+		t.Parallel()
+		oc := &changeCostOpenCost{}
+		srv := newChangeCostServer(t, redisRecord("r1", 9.55, 0.63, true), nil, oc, WithApplications(stubApplications{apps: []exporter.Application{moved}}))
+
+		got, code, body := postChange(t, srv, redisScaledUp)
+
+		require.Equal(t, http.StatusOK, code, body)
+		assert.Equal(t, []string{`namespace:"cache"`}, oc.filtered())
+		assert.Nil(t, got.CurrentMonthly, "the record measured another namespace")
+	})
+	t.Run("a record with no namespace", func(t *testing.T) {
+		t.Parallel()
+		record := redisRecord("r1", 9.55, 0.63, true)
+		record.DeploymentNamespace = ""
+		oc := &changeCostOpenCost{}
+		srv := newChangeCostServer(t, record, nil, oc, WithApplications(stubApplications{apps: []exporter.Application{moved}}))
+
+		_, code, body := postChange(t, srv, redisScaledUp)
+
+		require.Equal(t, http.StatusOK, code, body)
+		assert.Equal(t, []string{`namespace:"cache"`}, oc.filtered())
+	})
+}
+
+func TestHandlePostChangeCost_PricesWithoutTheClusterRateWhenItCannotBeRead(t *testing.T) {
+	t.Parallel()
+
+	srv := newChangeCostServer(t, redisRecord("r1", 9.55, 0.63, true), nil, &changeCostOpenCost{empty: true, failCluster: true})
 
 	got, code, body := postChange(t, srv, redisScaledUp)
 
 	require.Equal(t, http.StatusOK, code, body)
 	require.Len(t, got.Workloads, 1)
+	assert.Equal(t, models.BasisNone, got.Workloads[0].Basis)
+	assert.Nil(t, got.Workloads[0].MonthlyChange)
 }
 
 func TestHandlePostChangeCost_RejectsABadChange(t *testing.T) {
 	t.Parallel()
 
-	for name, body := range map[string]string{
-		"not JSON":        `{`,
-		"an unknown kind": `{"head": [{"kind": "Pod", "name": "x", "containers": []}]}`,
-		"too large":       `{"head": [], "padding": "` + strings.Repeat("a", maxChangeCostBytes) + `"}`,
+	for name, tc := range map[string]struct {
+		body string
+		code int
+	}{
+		"not JSON":        {`{`, http.StatusBadRequest},
+		"an unknown kind": {`{"head": [{"kind": "Pod", "name": "x", "containers": []}]}`, http.StatusBadRequest},
+		"too large":       {`{"head": [], "padding": "` + strings.Repeat("a", maxChangeCostBytes) + `"}`, http.StatusRequestEntityTooLarge},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			oc := &changeCostOpenCost{}
 			srv := newChangeCostServer(t, redisRecord("r1", 9.55, 0.63, true), nil, oc)
 
-			_, code, _ := postChange(t, srv, body)
+			_, code, _ := postChange(t, srv, tc.body)
 
-			assert.Equal(t, http.StatusBadRequest, code)
+			assert.Equal(t, tc.code, code)
 			assert.Empty(t, oc.asked())
 		})
 	}

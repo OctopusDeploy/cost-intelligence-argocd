@@ -1087,6 +1087,7 @@ func TestGetClusterRate_AveragesWhatEveryNamespaceWasCharged(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(AllocationResponse{Code: 200, Data: []map[string]AllocationData{{
 			"shop":     {CPUCoreHours: 30, CPUCost: 0.9, RAMByteHours: 60 << 30, RAMCost: 0.3},
 			"payments": {CPUCoreHours: 10, CPUCost: 0.7, RAMByteHours: 40 << 30, RAMCost: 0.7},
+			"refunds":  {CPUCoreHours: 10, CPUCost: -0.7, RAMByteHours: 40 << 30, RAMCost: 0.7},
 			"__idle__": {CPUCoreHours: 100, CPUCost: 9, RAMByteHours: 100 << 30, RAMCost: 9},
 		}}})
 	}))
@@ -1098,7 +1099,7 @@ func TestGetClusterRate_AveragesWhatEveryNamespaceWasCharged(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "namespace", query.Get("aggregate"))
 	assert.Empty(t, query.Get("filter"))
-	assert.InDelta(t, 1.6/40, rate.CPUPerCoreHour, 1e-12, "idle cost is no workload's rate")
+	assert.InDelta(t, 1.6/40, rate.CPUPerCoreHour, 1e-12, "idle cost and a negative cost are no workload's rate")
 	assert.InDelta(t, 0.01, rate.RAMPerByteHour*(1<<30), 1e-12)
 }
 
@@ -1106,7 +1107,10 @@ func TestGetClusterRate_NotKnownWhenNothingWasCharged(t *testing.T) {
 	t.Parallel()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(AllocationResponse{Code: 200, Data: []map[string]AllocationData{{"__idle__": {CPUCost: 5}}}})
+		_ = json.NewEncoder(w).Encode(AllocationResponse{Code: 200, Data: []map[string]AllocationData{{
+			"__idle__": {CPUCost: 5},
+			"shop":     {CPUCoreHours: 10, RAMByteHours: 10 << 30, RAMCost: 0.01},
+		}}})
 	}))
 	defer srv.Close()
 

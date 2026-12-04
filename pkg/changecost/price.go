@@ -5,6 +5,7 @@
 package changecost
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"strings"
@@ -19,7 +20,11 @@ const (
 	MaxWorkloads  = 500
 	MaxContainers = 50
 	MaxReplicas   = 10000
-	maxNameLength = 253
+	// MaxCPUCores and MaxMemoryBytes bound a container's requests well above any node, so a priced
+	// change stays a finite number.
+	MaxCPUCores    = 10000
+	MaxMemoryBytes = 1 << 50
+	maxNameLength  = 253
 )
 
 // windowHours is the period the container allocations cover: the last day.
@@ -59,10 +64,10 @@ func Validate(req models.ChangeRequest) error {
 			if err := validateWorkload(w); err != nil {
 				return fmt.Errorf("%s: %w", side.name, err)
 			}
-			if seen[key(w)] {
+			if seen[key(w, w.Namespace)] {
 				return fmt.Errorf("%s lists %s %q twice", side.name, w.Kind, w.Name)
 			}
-			seen[key(w)] = true
+			seen[key(w, w.Namespace)] = true
 		}
 	}
 	return nil
@@ -93,16 +98,21 @@ func validateWorkload(w models.WorkloadSpec) error {
 			return fmt.Errorf("%s %q lists container %q twice", w.Kind, w.Name, c.Name)
 		}
 		names[c.Name] = true
-		if !amount(c.Requests.CPUCores) || !amount(c.Requests.MemoryBytes) {
-			return fmt.Errorf("%s %q, container %q: a request must be a number of zero or more", w.Kind, w.Name, c.Name)
+		if !amount(c.Requests.CPUCores, MaxCPUCores) || !amount(c.Requests.MemoryBytes, MaxMemoryBytes) {
+			return fmt.Errorf("%s %q, container %q: a request must be from zero to %d cores and %d bytes",
+				w.Kind, w.Name, c.Name, MaxCPUCores, int64(MaxMemoryBytes))
 		}
 	}
 	return nil
 }
 
-func amount(v float64) bool { return v >= 0 && !math.IsInf(v, 0) && !math.IsNaN(v) }
+// amount reports whether v is a number from zero to most; NaN is neither.
+func amount(v, most float64) bool { return v >= 0 && v <= most }
 
-func key(w models.WorkloadSpec) string { return strings.ToLower(w.Kind) + "/" + w.Name }
+// key identifies a workload by its kind, its namespace and its name.
+func key(w models.WorkloadSpec, namespace string) string {
+	return strings.ToLower(w.Kind) + "/" + namespace + "/" + w.Name
+}
 
 // NamespaceRate is the average rate OpenCost charged the containers of a namespace, or false when it
 // charged none of them for both CPU and memory.
@@ -114,18 +124,20 @@ func NamespaceRate(containers []models.ContainerAllocation) (models.Rate, bool) 
 // order, then those only base has; those whose requests and pods do not change are left out.
 func Price(req models.ChangeRequest, in Input) models.ChangeCost {
 	out := models.ChangeCost{Workloads: []models.WorkloadChange{}, Skipped: []models.SkippedWorkload{}}
+	// A workload that names no namespace takes the application's, so it pairs with one that names it.
+	keyOf := func(w models.WorkloadSpec) string { return key(w, cmp.Or(w.Namespace, in.Namespace)) }
 	base := map[string]*models.WorkloadSpec{}
 	for i := range req.Base {
-		base[key(req.Base[i])] = &req.Base[i]
+		base[keyOf(req.Base[i])] = &req.Base[i]
 	}
 	inHead := map[string]bool{}
 	var pairs []pair
 	for i := range req.Head {
-		inHead[key(req.Head[i])] = true
-		pairs = append(pairs, pair{before: base[key(req.Head[i])], after: &req.Head[i]})
+		inHead[keyOf(req.Head[i])] = true
+		pairs = append(pairs, pair{before: base[keyOf(req.Head[i])], after: &req.Head[i]})
 	}
 	for i := range req.Base {
-		if !inHead[key(req.Base[i])] {
+		if !inHead[keyOf(req.Base[i])] {
 			pairs = append(pairs, pair{before: &req.Base[i]})
 		}
 	}
@@ -262,9 +274,10 @@ func measure(w models.WorkloadSpec, in Input) measurement {
 		total += h
 		longest = math.Max(longest, h)
 	}
-	// The period the runs cover, so a rollout during the day, which replaces every pod, does not count
-	// them twice, and a workload younger than a day is not counted as a fraction of a pod. Without
-	// times, the longest run stands for it.
+	// The period the runs cover, from OpenCost's start and end of each pod's allocation, so a rollout
+	// during the day, which replaces every pod, does not count them twice, and a workload younger than
+	// a day is not counted as a fraction of a pod. A workload scaled to zero for part of the period
+	// counts as fewer pods. Without times, the longest run stands for the period.
 	period := longest
 	if !first.IsZero() && last.After(first) {
 		period = last.Sub(first).Hours()
@@ -277,16 +290,20 @@ func measure(w models.WorkloadSpec, in Input) measurement {
 }
 
 // rateOf is what OpenCost charged runs per core-hour and per byte-hour; false unless it charged them
-// for both.
+// for both. A run with a negative cost is left out, and a cost that rounded to nothing is no rate of
+// $0: OpenCost rounds each allocation's cost.
 func rateOf(runs []models.ContainerAllocation) (models.Rate, bool) {
 	var cpuCost, coreHours, ramCost, byteHours float64
 	for _, r := range runs {
+		if r.CPUCost < 0 || r.RAMCost < 0 {
+			continue
+		}
 		cpuCost += r.CPUCost
 		coreHours += r.CPUCoreHours
 		ramCost += r.RAMCost
 		byteHours += r.RAMByteHours
 	}
-	if coreHours <= 0 || byteHours <= 0 {
+	if coreHours <= 0 || byteHours <= 0 || cpuCost <= 0 || ramCost <= 0 {
 		return models.Rate{}, false
 	}
 	return models.Rate{CPUPerCoreHour: cpuCost / coreHours, RAMPerByteHour: ramCost / byteHours}, true
