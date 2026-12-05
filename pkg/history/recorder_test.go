@@ -234,6 +234,24 @@ func TestRecordOnce_SkipsButKeepsApplicationsOnAnotherClusterUnlessPruning(t *te
 	assert.Equal(t, []string{"2026-10-01"}, store.storedDates(web), "its history is kept and not added to")
 }
 
+// A cluster of the backend with no cost for a few days is missing from its list. What was recorded in
+// it is its own: pruning keeps it, and still deletes the cost measured without a cluster.
+func TestRecordOnce_PruningKeepsACostMeasuredInTheClusterTheApplicationIsNamedAfter(t *testing.T) {
+	t.Parallel()
+
+	quiet := record(web, "shop", webDeploy)
+	quiet.Cluster = "eks-prod"
+	store := newFakeStore(quiet, record(worker, "shop", nil))
+	source := &fakeOpenCost{}
+	apps := fakeApps{apps: []exporter.Application{application(web, "", "eks-prod"), application(worker, "", "eks-far")}}
+
+	require.NoError(t, newTestRecorder(store, source, "2026-10-03T12:00:00Z").WithApplications(apps).PruneRemote().RecordOnce(context.Background()))
+
+	require.Len(t, store.latest, 1)
+	assert.Equal(t, web.Name, store.latest[0].ApplicationName, "kept: measured in eks-prod, the cluster it is named after")
+	assert.Empty(t, source.calls, "and not measured while the backend does not list its cluster")
+}
+
 func TestRecordOnce_ADestinationNamedOtherThanInClusterIsRemote(t *testing.T) {
 	t.Parallel()
 

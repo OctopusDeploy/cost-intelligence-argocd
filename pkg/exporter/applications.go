@@ -31,6 +31,14 @@ type Destination struct {
 	Namespace string `json:"namespace"`
 }
 
+// IsClusterOf says whether cluster, the cluster of the cost backend a cost record was measured in, is the
+// one this destination is named after. A record measured there was not taken from a same-named namespace
+// of another cluster, so it is not what deleting the cost of a remote Application is for: the cluster
+// may only be quiet, or missing from the backend's list for a while.
+func (d Destination) IsClusterOf(cluster string) bool {
+	return cluster != "" && cluster == d.Name
+}
+
 // The local cluster's server URL and name in Argo CD, the cluster Argo CD runs in.
 const (
 	LocalServer = "https://kubernetes.default.svc"

@@ -326,6 +326,26 @@ func TestRun_AFailedDeleteIsRetried(t *testing.T) {
 	assert.Equal(t, Result{Remote: 1, Failed: 1}, result, "a failure has the run retried")
 }
 
+// A cluster of the backend that has had no cost for a few days is missing from its list. What was
+// measured in it is its own, not another cluster's namespace of the same name: pruning keeps it.
+func TestRun_PruningKeepsACostMeasuredInTheClusterTheApplicationIsNamedAfter(t *testing.T) {
+	t.Parallel()
+
+	quiet := &models.CostActual{ID: "quiet", ApplicationNamespace: "argocd", ApplicationName: "prod-web", Cluster: "eks-prod"}
+	polluted := &models.CostActual{ID: "polluted", ApplicationNamespace: "argocd", ApplicationName: "far-web"}
+	elsewhere := &models.CostActual{ID: "elsewhere", ApplicationNamespace: "argocd", ApplicationName: "moved-web", Cluster: "eks-old"}
+	store := newFakeStore(quiet, polluted, elsewhere)
+
+	result := runPruning(t, &fakeOpenCost{}, store, 1,
+		app("prod-web", exporter.Destination{Name: "eks-prod", Namespace: "shop"}),
+		app("far-web", exporter.Destination{Name: "eks-far", Namespace: "shop"}),
+		app("moved-web", exporter.Destination{Name: "eks-new", Namespace: "shop"}))
+
+	assert.Equal(t, Result{Remote: 3, Removed: 2}, result)
+	assert.Equal(t, []models.AppRef{{Namespace: "argocd", Name: "prod-web"}}, refs(store),
+		"kept: measured in eks-prod. Deleted: measured without a cluster, and measured in a cluster it no longer deploys to")
+}
+
 func TestRun_KeepsTheStoredCostOfApplicationsOnAnotherClusterUnlessPruning(t *testing.T) {
 	t.Parallel()
 

@@ -188,7 +188,9 @@ func (r *Recorder) RecordOnce(ctx context.Context) error {
 	// Deleting before the measuring, which can take minutes, keeps the list fresh for the deletes.
 	for i := range records {
 		app := models.AppRef{Namespace: records[i].ApplicationNamespace, Name: records[i].ApplicationName}
-		if prune && remote[app] {
+		// A record measured in the cluster the Application is named after is its own: that cluster is
+		// quiet or missing from the backend's list for now, not another cluster's namespace of this name.
+		if dest, isRemote := remote[app]; prune && isRemote && !dest.IsClusterOf(records[i].Cluster) {
 			if err := r.forget(ctx, app); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", app, err))
 			}
@@ -199,7 +201,7 @@ func (r *Recorder) RecordOnce(ctx context.Context) error {
 			return ctx.Err()
 		}
 		app := models.AppRef{Namespace: records[i].ApplicationNamespace, Name: records[i].ApplicationName}
-		if remote[app] {
+		if _, isRemote := remote[app]; isRemote {
 			continue
 		}
 		if err := r.recordApp(opencost.WithCluster(ctx, clusters[app]), &records[i], r.reach(now, earliest), last); err != nil {
@@ -215,8 +217,8 @@ func (r *Recorder) RecordOnce(ctx context.Context) error {
 // remoteApplications returns the Applications whose cluster the cost backend doesn't measure, or none
 // without a lister, and the cluster of the backend each of the others is measured in. An Application
 // missing from the list, one deleted since its last record, is in neither.
-func (r *Recorder) remoteApplications(ctx context.Context) (remote map[models.AppRef]bool, clusters map[models.AppRef]string, err error) {
-	remote = map[models.AppRef]bool{}
+func (r *Recorder) remoteApplications(ctx context.Context) (remote map[models.AppRef]exporter.Destination, clusters map[models.AppRef]string, err error) {
+	remote = map[models.AppRef]exporter.Destination{}
 	clusters = map[models.AppRef]string{}
 	if r.applications == nil {
 		return remote, clusters, nil
@@ -229,7 +231,7 @@ func (r *Recorder) remoteApplications(ctx context.Context) (remote map[models.Ap
 		if id, ok := r.scope.ClusterFor(app.Destination); ok {
 			clusters[app.Ref] = id
 		} else {
-			remote[app.Ref] = true
+			remote[app.Ref] = app.Destination
 		}
 	}
 	return remote, clusters, nil

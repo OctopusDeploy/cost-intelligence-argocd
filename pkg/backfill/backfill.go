@@ -221,13 +221,22 @@ func (b *Backfill) RunWithRetries(ctx context.Context, delays []time.Duration, r
 	}
 }
 
+// recordedAlready says whether ref has a cost record.
+func recordedAlready(has map[models.AppRef]string, ref models.AppRef) bool {
+	_, ok := has[ref]
+	return ok
+}
+
 // pending groups the Applications to measure by the namespace they deploy to, and counts the others in
 // result by why they are left out. stale are the Applications deploying to another cluster that have
-// a cost record anyway, stored before such Applications were skipped.
+// a cost record anyway, stored before such Applications were skipped. A record measured in the cluster
+// the Application is named after is not stale: that cluster is quiet or missing from the backend's list
+// for now, and the record is its own.
 func (b *Backfill) pending(apps []exporter.Application, recorded []models.CostActual, result *Result) (byNamespace map[unit][]exporter.Application, stale []models.AppRef) {
-	has := make(map[models.AppRef]bool, len(recorded))
+	// has is the cluster of the backend each recorded Application was measured in.
+	has := make(map[models.AppRef]string, len(recorded))
 	for _, r := range recorded {
-		has[models.AppRef{Namespace: r.ApplicationNamespace, Name: r.ApplicationName}] = true
+		has[models.AppRef{Namespace: r.ApplicationNamespace, Name: r.ApplicationName}] = r.Cluster
 	}
 	byNamespace = map[unit][]exporter.Application{}
 	for _, app := range apps {
@@ -241,10 +250,10 @@ func (b *Backfill) pending(apps []exporter.Application, recorded []models.CostAc
 			// The cost backend measures the clusters it is mapped to; another cluster's namespace of
 			// the same name would be measured instead.
 			result.Remote++
-			if has[app.Ref] {
+			if measuredIn, ok := has[app.Ref]; ok && !app.Destination.IsClusterOf(measuredIn) {
 				stale = append(stale, app.Ref)
 			}
-		case has[app.Ref]:
+		case recordedAlready(has, app.Ref):
 			result.Recorded++
 		case ns == "" || !validation.IsValidNamespace(ns):
 			// The sync hook falls back to the Application's own namespace, where it does not deploy.
