@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -30,6 +31,14 @@ type Destination struct {
 	Namespace string `json:"namespace"`
 }
 
+// IsClusterOf says whether cluster, the cluster of the cost backend a cost record was measured in, is the
+// one this destination is named after. A record measured there was not taken from a same-named namespace
+// of another cluster, so it is not what deleting the cost of a remote Application is for: the cluster
+// may only be quiet, or missing from the backend's list for a while.
+func (d Destination) IsClusterOf(cluster string) bool {
+	return cluster != "" && cluster == d.Name
+}
+
 // The local cluster's server URL and name in Argo CD, the cluster Argo CD runs in.
 const (
 	LocalServer = "https://kubernetes.default.svc"
@@ -41,6 +50,60 @@ const (
 func (d Destination) Local() bool {
 	return (d.Server == "" || d.Server == LocalServer) && (d.Name == "" || d.Name == LocalName)
 }
+
+// Scope says which cluster of the cost backend an Application's cost is read from, if any. OpenCost
+// measures only the cluster it runs in; Kubecost with an aggregator measures every cluster it knows.
+type Scope interface {
+	// ClusterFor returns the backend's name for the cluster dest deploys to, empty for the backend's
+	// own cluster, and false when the cost of what deploys there can't be measured.
+	ClusterFor(dest Destination) (id string, ok bool)
+}
+
+// Settler is implemented by a Scope that cannot always tell where a destination deploys: it learns the
+// clusters of the backend, which can be out of reach (a restart, a timeout). Until it has, "not measured
+// here" may only mean "not known yet".
+type Settler interface {
+	// Settled says whether what the scope learns is known for good, not from one read.
+	Settled() bool
+	// Read says whether the scope has read what it learns at least once.
+	Read() bool
+	// WaitRead waits for the first read of what the scope learns, or for ctx to be done.
+	WaitRead(ctx context.Context)
+}
+
+// Settled says whether a destination the scope reports as not measured really is one. Deleting cost
+// stored for an Application of another cluster waits until it does.
+func Settled(s Scope) bool {
+	st, ok := s.(Settler)
+	return !ok || st.Settled()
+}
+
+// Read says whether the scope has read what it learns at least once. Before that, a destination it
+// reports as not measured may only be one it does not know yet.
+func Read(s Scope) bool {
+	st, ok := s.(Settler)
+	return !ok || st.Read()
+}
+
+// WaitRead waits, for at most wait, until the scope has read what it learns once, so a destination it
+// reports as not measured is not one only because it has not read yet. A scope that learns nothing
+// returns at once.
+func WaitRead(ctx context.Context, s Scope, wait time.Duration) {
+	st, ok := s.(Settler)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	st.WaitRead(ctx)
+}
+
+// LocalOnly is the Scope of a backend that measures only the cluster Argo CD runs in.
+type LocalOnly struct{}
+
+// ClusterFor measures the local cluster, and nothing elsewhere: a namespace of the same name here is
+// not the Application's.
+func (LocalOnly) ClusterFor(dest Destination) (string, bool) { return "", dest.Local() }
 
 // ApplicationLister lists every Argo CD Application in the cluster.
 type ApplicationLister interface {
@@ -127,7 +190,7 @@ func parseApplication(object map[string]any) (Application, error) {
 
 	workloads := models.ManagedResources{}
 	seen := map[models.ManagedResource]bool{}
-	for _, w := range obj.Status.Resources.PodOwners() {
+	for _, w := range obj.Status.Resources.Measured() {
 		if w.Namespace == "" {
 			w.Namespace = obj.Spec.Destination.Namespace
 		}

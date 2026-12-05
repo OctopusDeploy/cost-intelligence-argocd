@@ -1,5 +1,5 @@
 import { CostData, PodCost } from './api';
-import { ManagedResource, ownedByAny, podOwners } from './ownership';
+import { ManagedResource, ownedByAny, ownsPod, podOwners } from './ownership';
 import { ControllerGroup, groupPodsByController } from './podGroups';
 
 // ArgoApplication is an Argo CD application and the resources it manages, as listed by
@@ -13,6 +13,9 @@ export interface ArgoApplication {
 export interface AppCost {
   // name is null for the group of pods that no visible application manages.
   name: string | null;
+  // group names one of those groups when the pods carry the labels the backend groups them by (a
+  // team or project). Unset for an application and for the pods with no group.
+  group?: string;
   // namespace is the Application resource's own namespace, used to link to it.
   namespace: string | null;
   // visible is false for an application that has cost records but that Argo CD did not list,
@@ -22,6 +25,11 @@ export interface AppCost {
   podCount: number;
   cpuCost: number;
   ramCost: number;
+  gpuCost: number;
+  storageCost: number;
+  networkCost: number;
+  sharedCost: number;
+  externalCost: number;
   totalCost: number;
   // share is the fraction (0–1) of the namespace's cost.
   share: number;
@@ -34,6 +42,16 @@ export interface NamespaceBreakdown {
   totalCost: number;
   // latest is the most recent measurement; its pods, efficiency and totals describe the namespace.
   latest: CostData | null;
+}
+
+// ownedByBackend tells whether the backend listed the pod, or its controller, among those the
+// application owns. It knows the labels and kinds the UI cannot.
+function ownedByBackend(record: CostData, pod: PodCost): boolean {
+  return (record.ownedPods ?? []).some(
+    owned =>
+      owned.name === pod.name ||
+      (Boolean(owned.controller) && owned.controller === pod.controller && (owned.controllerKind ?? '') === (pod.controllerKind ?? ''))
+  );
 }
 
 // splitNamespaceByApp counts each pod in a namespace once and assigns it to the Argo CD application
@@ -69,8 +87,16 @@ export function splitNamespaceByApp(
 
   const unmanaged: PodCost[] = [];
   for (const pod of latest.pods ?? []) {
-    const owner = owners.find(candidate => ownedByAny(candidate.controllers, pod));
-    (owner ? owner.pods : unmanaged).push(pod);
+    const owner = owners.find(
+      candidate => (candidate.argoApp && ownedByBackend(candidate.record, pod)) || ownedByAny(candidate.controllers, pod)
+    );
+    // A pod reported without a controller is grouped under the one that owns it.
+    const resource = owner?.controllers.find(candidate => ownsPod(candidate, pod));
+    const named =
+      resource && !pod.controller && resource.kind.toLowerCase() !== 'pod'
+        ? { ...pod, controller: resource.name, controllerKind: resource.kind }
+        : pod;
+    (owner ? owner.pods : unmanaged).push(named);
   }
 
   const toAppCost = (
@@ -89,6 +115,11 @@ export function splitNamespaceByApp(
       podCount: controllers.reduce((sum, group) => sum + group.pods.length, 0),
       cpuCost: controllers.reduce((sum, group) => sum + group.cpuCost, 0),
       ramCost: controllers.reduce((sum, group) => sum + group.ramCost, 0),
+      gpuCost: controllers.reduce((sum, group) => sum + group.gpuCost, 0),
+      storageCost: controllers.reduce((sum, group) => sum + group.storageCost, 0),
+      networkCost: controllers.reduce((sum, group) => sum + group.networkCost, 0),
+      sharedCost: controllers.reduce((sum, group) => sum + group.sharedCost, 0),
+      externalCost: controllers.reduce((sum, group) => sum + group.externalCost, 0),
       totalCost: controllers.reduce((sum, group) => sum + group.totalCost, 0),
       share: 0,
       measuredAt,
@@ -107,8 +138,19 @@ export function splitNamespaceByApp(
     )
     .sort((a, b) => b.totalCost - a.totalCost);
 
-  const unmanagedCost = toAppCost(null, null, true, unmanaged, null);
+  const unmanagedCost = toAppCost(null, null, true, unmanaged.filter(pod => !pod.group), null);
   if (unmanagedCost.podCount > 0) apps.push(unmanagedCost);
+
+  // Pods the backend grouped by label (CI job pods by team and project) follow, largest first.
+  const groups = new Map<string, PodCost[]>();
+  for (const pod of unmanaged) {
+    if (pod.group) groups.set(pod.group, [...(groups.get(pod.group) ?? []), pod]);
+  }
+  apps.push(
+    ...[...groups]
+      .map(([group, pods]) => ({ ...toAppCost(null, null, true, pods, null), group }))
+      .sort((a, b) => b.totalCost - a.totalCost || (a.group ?? '').localeCompare(b.group ?? ''))
+  );
 
   const totalCost = apps.reduce((sum, app) => sum + app.totalCost, 0);
   for (const app of apps) {

@@ -98,3 +98,17 @@ func TestDaily_ReportsFailures(t *testing.T) {
 		mustDay("2026-09-01"), mustDay("2026-09-30"))
 	require.ErrorContains(t, err, "opencost down")
 }
+
+func TestDaily_WithoutASourceOnlyTheRecordedDaysExist(t *testing.T) {
+	t.Parallel()
+
+	store := newFakeStore()
+	store.progress[web] = models.DailyProgress{Through: "2026-10-02", Scope: models.ScopeApplication}
+	require.NoError(t, store.SaveDailyCosts(context.Background(), web, "shop", models.ScopeApplication,
+		[]models.DailyCost{{Date: "2026-10-01", TotalCost: 1}, {Date: "2026-10-02", TotalCost: 1}}))
+
+	got, err := Daily(context.Background(), store, nil, webTarget, mustDay("2026-10-01"), mustDay("2026-10-31"))
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"2026-10-01", "2026-10-02"}, dates(got), "no day after them is read from a backend that can't measure it")
+}
