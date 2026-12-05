@@ -84,7 +84,7 @@ func TestSummariseMonth_ANewApplicationsFirstHourIsNotBlownUp(t *testing.T) {
 	m, ok := SummariseMonth([]models.DailyCost{day("2026-11-18", 0.01)}, now)
 	require.True(t, ok)
 
-	assert.InDelta(t, 0.24, m.DailyRunRate, 1e-9, "at least an hour is assumed")
+	assert.InDelta(t, 0.04, m.DailyRunRate, 1e-9, "at least six hours are assumed")
 }
 
 func TestSummariseMonth_AnApplicationWithoutCostYetHasNoRunRate(t *testing.T) {
@@ -124,8 +124,9 @@ func covering(date string, cost, hours float64) models.DailyCost {
 	return models.DailyCost{Date: date, TotalCost: cost, CoverageHours: hours}
 }
 
-// Created this afternoon: one hour of data at 15:00 is a day's run rate of 24 times that hour, not of
-// 24/15 times it, which counted the fifteen hours before the application existed.
+// Created this afternoon: three hours of data at 15:00 are a day's run rate of eight times that, not of
+// 24/15 times it, which counted the fifteen hours before the application existed. Under six hours the
+// cost is spread over six: a few hours of data are not multiplied by 24.
 func TestSummariseMonth_ANewApplicationIsExtrapolatedFromTheHoursItHas(t *testing.T) {
 	t.Parallel()
 
@@ -135,9 +136,9 @@ func TestSummariseMonth_ANewApplicationIsExtrapolatedFromTheHoursItHas(t *testin
 
 	assert.True(t, m.Estimated)
 	assert.Zero(t, m.RunRateDays)
-	assert.InDelta(t, 48, m.DailyRunRate, 1e-9)
-	// Today at the run rate (48 is more than the 2 so far), and 12 days left at 48.
-	assert.InDelta(t, 48+48*12, m.Projected, 1e-9)
+	assert.InDelta(t, 8, m.DailyRunRate, 1e-9, "one hour is spread over at least six, not multiplied by 24")
+	// Today at the run rate (8 is more than the 2 so far), and 12 days left at 8.
+	assert.InDelta(t, 8+8*12, m.Projected, 1e-9)
 }
 
 // A day recorded before coverage was kept has none: today's hours are those since midnight, as they were.
@@ -195,4 +196,80 @@ func TestSummariseMonth_AFirstDayCoveringTheWholeDayCounts(t *testing.T) {
 
 	assert.False(t, m.Estimated)
 	assert.Equal(t, 2, m.RunRateDays)
+}
+
+// The cases a new application's month has to get right, and the ones it is known to get wrong. Each row
+// is the days as the source stores them: a CronJob or ephemeral pods have no coverage (0, a whole day),
+// an application with an always-on workload has the hours from its first activity to the end of the day.
+// perDay is the daily run rate to expect; tolerance is how far off it may be, for the rows that are
+// approximations by design.
+func TestSummariseMonth_NewApplicationCases(t *testing.T) {
+	t.Parallel()
+
+	at := func(h, m int) time.Time { return time.Date(2026, 11, 18, h, m, 0, 0, time.UTC) }
+	cases := []struct {
+		name      string
+		now       time.Time
+		days      []models.DailyCost
+		perDay    float64
+		tolerance float64
+		estimated bool
+	}{
+		{
+			// Created at 15:00 and still running: yesterday cost 9 hours of 24 a day.
+			name: "Deployment created yesterday at 15:00, now 10:00",
+			now:  at(10, 0), perDay: 24, tolerance: 0.01, estimated: true,
+			days: []models.DailyCost{covering("2026-11-17", 9, 9), covering("2026-11-18", 10, 10)},
+		},
+		{
+			// Created at 23:30 at 1 an hour: 0.75 hours of data are spread over the six-hour minimum, so
+			// the rate is 3 a day, not 24. Low by design, and estimated: a few minutes are no basis.
+			name: "Deployment created yesterday at 23:30, now 00:15 (low by design)",
+			now:  at(0, 15), perDay: 3, tolerance: 0.01, estimated: true,
+			days: []models.DailyCost{covering("2026-11-17", 0.5, 0.5), covering("2026-11-18", 0.25, 0.25)},
+		},
+		{
+			// The reviewer's case: no coverage, so the first day is a whole one and the job costs 1 a day.
+			name: "daily CronJob at 23:30, now 00:15 on its second day",
+			now:  at(0, 15), perDay: 1, tolerance: 0.01, estimated: false,
+			days: []models.DailyCost{day("2026-11-17", 1)},
+		},
+		{
+			name: "a job that spans midnight, now 00:15 on its second day",
+			now:  at(0, 15), perDay: 1.5, tolerance: 0.01, estimated: false,
+			days: []models.DailyCost{day("2026-11-17", 1.5), day("2026-11-18", 0.5)},
+		},
+		{
+			// Ephemeral pods (CI runners) with no always-on workload: each day is a whole day.
+			name: "ephemeral pods only, second day",
+			now:  at(10, 0), perDay: 8, tolerance: 0.01, estimated: false,
+			days: []models.DailyCost{day("2026-11-17", 8), day("2026-11-18", 4)},
+		},
+		{
+			// An old Deployment adopted by a new Application: its pods began before the day, so the
+			// allocation covers the whole of it.
+			name: "a Deployment older than its Application",
+			now:  at(10, 0), perDay: 24, tolerance: 0.01, estimated: false,
+			days: []models.DailyCost{covering("2026-11-17", 24, 24), covering("2026-11-18", 10, 10)},
+		},
+		{
+			// Known limit: an hourly job created at 15:00 has no coverage, so yesterday's nine runs
+			// are taken for a whole day. It is the same as before coverage was kept.
+			name: "hourly CronJob created yesterday at 15:00 (known limit: 2.7 times too low)",
+			now:  at(10, 0), perDay: 9, tolerance: 0.01, estimated: false,
+			days: []models.DailyCost{day("2026-11-17", 9)},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			m, ok := SummariseMonth(tc.days, tc.now)
+			require.True(t, ok)
+
+			assert.InDelta(t, tc.perDay, m.DailyRunRate, tc.tolerance)
+			assert.Equal(t, tc.estimated, m.Estimated)
+		})
+	}
 }

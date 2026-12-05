@@ -10,6 +10,11 @@ import (
 // runRateDays is how many complete days before today the run rate averages.
 const runRateDays = 7
 
+// minExtrapolationHours is the fewest hours a run rate is extrapolated from. An hour or two of a
+// runner's pods, or of an application that is minutes old, multiplied by 24 would make a month that is
+// many times too high: with fewer hours the rate is that cost spread over this many.
+const minExtrapolationHours = 6
+
 // fullDayHours is the coverage from which a recorded day counts as a whole one, leaving a few minutes
 // for a pod that started just after midnight.
 const fullDayHours = 23.5
@@ -57,7 +62,7 @@ func MonthFrom(now time.Time) time.Time {
 // the run rate. The first day recorded is complete only when it covers a whole day (CoverageHours):
 // an application created at 15:00 has cost nine hours that day, not twenty-four, so that day is left
 // out of the run rate. An application without a complete day has the cost recorded so far extrapolated
-// to a whole day from the hours it covers (at least one), and the month says it is Estimated. A day
+// to a whole day from the hours it covers (at least minExtrapolationHours), and the month says it is Estimated. A day
 // recorded without its coverage is taken for a whole one, and today's coverage is then the hours
 // elapsed since midnight UTC.
 func SummariseMonth(days []models.DailyCost, now time.Time) (Month, bool) {
@@ -127,7 +132,7 @@ func SummariseMonth(days []models.DailyCost, now time.Time) (Month, bool) {
 		if todayHours <= 0 {
 			todayHours = now.UTC().Sub(today).Hours()
 		}
-		m.DailyRunRate = (partialCost + todayCost) * 24 / max(partialHours+todayHours, 1)
+		m.DailyRunRate = (partialCost + todayCost) * 24 / max(partialHours+todayHours, minExtrapolationHours)
 		m.Estimated = true
 	}
 	m.Projected = completeInMonth + max(todayCost, m.DailyRunRate) + m.DailyRunRate*float64(daysInMonth-today.Day())

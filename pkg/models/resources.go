@@ -208,6 +208,17 @@ var workloadKinds = map[string]bool{
 	"job": true, "cronjob": true, "rollout": true, "pod": true,
 }
 
+// alwaysOnKinds are the kinds whose pods run for as long as the workload exists: the first time one ran
+// is when it was created. A Job's or CronJob's pods run for minutes, and a runner's for hours, so the
+// time they first ran says nothing about when the application was created.
+var alwaysOnKinds = map[string]bool{
+	"deployment": true, "statefulset": true, "daemonset": true, "rollout": true,
+	"cluster": true, // CloudNativePG
+}
+
+// IsAlwaysOnKind reports whether kind is a controller whose pods run for as long as it exists.
+func IsAlwaysOnKind(kind string) bool { return alwaysOnKinds[strings.ToLower(kind)] }
+
 // IsWorkloadKind reports whether kind is one a pod's controller identifies directly (Deployment,
 // StatefulSet, Rollout, ...), as opposed to a custom resource an operator turns into workloads.
 func IsWorkloadKind(kind string) bool { return workloadKinds[strings.ToLower(kind)] }

@@ -1736,9 +1736,10 @@ func ownedControllers(resp AllocationResponse, namespace string, resources model
 // period, which must not be stored as the cost of its first day.
 const maxDailySpan = 25 * time.Hour
 
-// coverageHours is how long a day's cost covers: from the first time its workload ran to the end of the
-// day, or to now when the day is not over. The start, not the activity, is what tells the day an
-// application was created from any other: a CronJob runs for minutes a day, every day.
+// coverageHours is how long a day's cost covers: from the first time its always-on workload ran to the
+// end of the day, or to now when the day is not over. It is 0, unknown and so a whole day, for an
+// application with none: a CronJob runs for minutes a day and a CI runner's pods for hours, so when they
+// first ran says nothing about when the application was created.
 func coverageHours(first time.Time, date string, now time.Time) float64 {
 	day, err := time.Parse(time.DateOnly, date)
 	if err != nil || first.IsZero() {
@@ -1759,7 +1760,7 @@ func parseDailyTimeSeries(resp AllocationResponse, now time.Time) []models.Daily
 
 	for _, allocations := range resp.Data {
 		var date string
-		var first, last time.Time
+		var first, firstAlwaysOn, last time.Time
 		var totalCPU, totalMem, totalNetwork, totalStorage, totalCost float64
 		for _, alloc := range allocations {
 			if date == "" && !alloc.Start.IsZero() {
@@ -1770,6 +1771,10 @@ func parseDailyTimeSeries(resp AllocationResponse, now time.Time) []models.Daily
 			}
 			if alloc.End.After(last) {
 				last = alloc.End
+			}
+			if !alloc.Start.IsZero() && models.IsAlwaysOnKind(alloc.Properties.ControllerKind) &&
+				(firstAlwaysOn.IsZero() || alloc.Start.Before(firstAlwaysOn)) {
+				firstAlwaysOn = alloc.Start
 			}
 			totalCPU += alloc.CPUCost
 			totalMem += alloc.RAMCost
@@ -1789,7 +1794,7 @@ func parseDailyTimeSeries(resp AllocationResponse, now time.Time) []models.Daily
 			NetworkCost: totalNetwork,
 			StorageCost: totalStorage,
 
-			CoverageHours: coverageHours(first, date, now.UTC()),
+			CoverageHours: coverageHours(firstAlwaysOn, date, now.UTC()),
 		})
 	}
 
