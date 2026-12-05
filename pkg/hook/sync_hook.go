@@ -100,6 +100,17 @@ func (h *SyncHook) DeploysHere(n *models.SyncNotification) bool {
 	return ok
 }
 
+// ClustersRead says whether the clusters the cost backend measures are known. Until they are, an
+// application that DeploysHere does not place may only deploy to one that was not read yet.
+func (h *SyncHook) ClustersRead() bool { return exporter.Read(h.scope) }
+
+// ErrClustersNotRead is returned for a sync whose cluster cannot be placed because the cost backend's
+// clusters were not read in time. It is neither measured nor taken for another cluster's.
+var ErrClustersNotRead = errors.New("the cost backend's clusters were not read yet, so the application's cluster is not known")
+
+// clustersReadWait bounds how long a sync waits for the first read of the cost backend's clusters.
+const clustersReadWait = 30 * time.Second
+
 // RetryWithoutData measures a sync again after each of delays while OpenCost has no data for its
 // namespace, until ctx is done. A newer sync of the same application replaces its pending retry.
 // observe, if not nil, gets each retry's result; the sync's own measurement is the caller's to count.
@@ -139,6 +150,15 @@ func (h *SyncHook) OnApplicationSync(ctx context.Context, notification *models.S
 	}
 
 	app := models.AppRef{Namespace: notification.ApplicationNamespace, Name: notification.ApplicationName}
+	// The names of the backend's clusters are read in the background, and a sync can come in before
+	// the first read: it waits for it, instead of being taken for another cluster's.
+	if !h.DeploysHere(notification) && !h.ClustersRead() {
+		exporter.WaitRead(ctx, h.scope, clustersReadWait)
+		if !h.DeploysHere(notification) && !h.ClustersRead() {
+			h.logger.Printf("Not measuring %s/%s: %v\n", notification.ApplicationNamespace, notification.ApplicationName, ErrClustersNotRead)
+			return ErrClustersNotRead
+		}
+	}
 	if !h.DeploysHere(notification) {
 		h.OnRemoteSync(app)
 		h.logger.Printf("Not measuring %s/%s: it deploys to another cluster (%s) that is not mapped to a cluster of the cost backend\n",

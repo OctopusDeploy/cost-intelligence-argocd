@@ -372,8 +372,9 @@ func (s *CostAPIServer) handleOnSync(w http.ResponseWriter, r *http.Request) {
 
 	// OpenCost measures only this cluster, so an application deploying elsewhere has nothing to
 	// measure here, nor does a retry of its earlier sync here. Answered before the pool, as nothing runs
-	// in the background.
-	if !s.syncHook.DeploysHere(&notification) {
+	// in the background. Not while the backend's clusters are unread: the application may deploy to one
+	// of them, so the hook waits for the first read and decides.
+	if !s.syncHook.DeploysHere(&notification) && s.syncHook.ClustersRead() {
 		s.syncHook.OnRemoteSync(models.AppRef{Namespace: notification.ApplicationNamespace, Name: notification.ApplicationName})
 		s.logger.Printf("Not measuring sync notification for %s/%s: the application deploys to another cluster (server %q, name %q)\n",
 			notification.ApplicationNamespace, notification.ApplicationName, notification.DestinationServer, notification.DestinationName)

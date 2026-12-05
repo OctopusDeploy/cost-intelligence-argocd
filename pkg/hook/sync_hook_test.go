@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OctopusDeploy/cost-intelligence-argocd/pkg/exporter"
 	"github.com/OctopusDeploy/cost-intelligence-argocd/pkg/models"
 	"github.com/OctopusDeploy/cost-intelligence-argocd/pkg/opencost"
 	"github.com/OctopusDeploy/cost-intelligence-argocd/pkg/storage"
@@ -1277,4 +1278,78 @@ func TestOnApplicationSync_NoPods_IdleCost(t *testing.T) {
 			assert.Equal(t, tt.want, saved.IdleMonthlyCost)
 		})
 	}
+}
+
+// lateScope is a cost backend's clusters that are read in the background: it places eks-prod only
+// once they were read, which WaitRead does when ready.
+type lateScope struct {
+	ready bool
+	read  atomic.Bool
+}
+
+func (s *lateScope) ClusterFor(d exporter.Destination) (string, bool) {
+	return "eks-prod", s.read.Load() && d.Name == "eks-prod"
+}
+func (s *lateScope) Settled() bool { return s.read.Load() }
+func (s *lateScope) Read() bool    { return s.read.Load() }
+func (s *lateScope) WaitRead(context.Context) {
+	if s.ready {
+		s.read.Store(true)
+	}
+}
+
+func syncToEksProd() *models.SyncNotification {
+	return &models.SyncNotification{
+		ApplicationName:      "my-app",
+		ApplicationNamespace: "argocd",
+		Namespace:            "test-ns",
+		SyncResult:           "Succeeded",
+		DestinationServer:    "https://prod.example.com",
+		DestinationName:      "eks-prod",
+	}
+}
+
+// A sync can come in before the names of the backend's clusters were read: it waits for the first read
+// and is measured when the cluster is among them.
+func TestOnApplicationSync_WaitsForTheClustersToBeReadBeforePlacingTheApplication(t *testing.T) {
+	t.Parallel()
+
+	var queried atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		queried.Store(true)
+		http.NotFound(w, nil)
+	}))
+	defer srv.Close()
+
+	scope := &lateScope{ready: true}
+	_ = newTestHook(t, srv, &mockStorage{}).WithScope(scope).OnApplicationSync(context.Background(), syncToEksProd())
+
+	assert.True(t, queried.Load(), "the cluster was among the names read, so the sync is measured")
+}
+
+// If the names are still not read, the cluster is not known: the sync is neither measured nor taken for
+// another cluster's, which would also cancel the retry of an earlier sync.
+func TestOnApplicationSync_NotReadClustersAreNeitherMeasuredNorTakenForRemote(t *testing.T) {
+	t.Parallel()
+
+	var queried atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		queried.Store(true)
+		http.NotFound(w, nil)
+	}))
+	defer srv.Close()
+	h := newTestHook(t, srv, &mockStorage{}).WithScope(&lateScope{ready: false})
+	h.RetryWithoutData(context.Background(), []time.Duration{time.Hour}, nil)
+	app := models.AppRef{Namespace: "argocd", Name: "my-app"}
+	h.retries.mu.Lock()
+	h.retries.pending[app] = &pendingRetry{cancel: func() {}}
+	h.retries.mu.Unlock()
+
+	err := h.OnApplicationSync(context.Background(), syncToEksProd())
+
+	require.ErrorIs(t, err, ErrClustersNotRead)
+	assert.False(t, queried.Load())
+	h.retries.mu.Lock()
+	defer h.retries.mu.Unlock()
+	assert.Contains(t, h.retries.pending, app, "the retry of an earlier sync is kept")
 }

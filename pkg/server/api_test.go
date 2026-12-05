@@ -304,6 +304,38 @@ func TestHandleOnSync_OtherCluster_Returns200(t *testing.T) {
 	assert.Contains(t, rr.Body.String(), "another cluster")
 }
 
+// unreadScope is the clusters of a cost backend that were not read yet: it places none.
+type unreadScope struct{}
+
+func (unreadScope) ClusterFor(exporter.Destination) (string, bool) { return "", false }
+func (unreadScope) Settled() bool                                  { return false }
+func (unreadScope) Read() bool                                     { return false }
+func (unreadScope) WaitRead(context.Context)                       {}
+
+// A sync that comes in before the backend's clusters were read is not answered as another cluster's,
+// which would drop it and cancel the retry of an earlier one: the hook waits for the read and decides.
+func TestHandleOnSync_BeforeTheClustersAreReadIsAcceptedNotTakenForRemote(t *testing.T) {
+	t.Parallel()
+
+	store := &mockStorage{}
+	ocClient := opencost.NewClient("http://127.0.0.1:1", time.Second, nil)
+	logger := log.New(os.Stdout, "", 0)
+	syncHook := hook.NewSyncHook(ocClient, store, time.Millisecond, logger).WithScope(unreadScope{})
+	srv := NewCostAPIServer(syncHook, store, ocClient, logger, WithClusterScopeApp(testGateApp), WithWebhookSecret(testWebhookSecret))
+	payload, _ := json.Marshal(models.SyncNotification{
+		ApplicationName:      "redis",
+		ApplicationNamespace: "argocd",
+		Namespace:            "argocd",
+		SyncResult:           "Succeeded",
+		SyncTimestamp:        time.Now(),
+		DestinationName:      "eks-prod",
+	})
+	rr := doRequest(t, srv, http.MethodPost, "/api/cost-analysis/on-sync", payload)
+
+	assert.Equal(t, http.StatusAccepted, rr.Code)
+	assert.NotContains(t, rr.Body.String(), "another cluster")
+}
+
 func TestHandleOnSync_OtherCluster_StopsTheRetryOfAnEarlierSync(t *testing.T) {
 	t.Parallel()
 
