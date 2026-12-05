@@ -18,8 +18,10 @@ const (
 // and again every ttl; a failure keeps the last names and is tried again after a minute. Asking for the
 // names never waits for the backend: a request reads what was last read.
 //
-// A name stays known until it is missing from two successful reads in a row, so a read that is empty,
-// or that lacks a cluster with no cost that day, cannot make that cluster's Applications look remote.
+// A name stays known until it is missing from two successful reads in a row, so a read that is empty
+// or incomplete cannot make that cluster's Applications look remote. The reads cover a week of cost, so
+// a cluster quiet for a day or two is still named; one quiet for longer is not, and is told from a
+// remote one by the cost already stored for it (see exporter.Destination.IsClusterOf).
 type Discovery struct {
 	list func(ctx context.Context) ([]string, error)
 	ttl  time.Duration

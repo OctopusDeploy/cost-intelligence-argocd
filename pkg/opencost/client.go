@@ -2248,14 +2248,19 @@ func volumeClaimsOf(assets AssetsResponse) volumeClaims {
 	return claims
 }
 
-// ListClusters returns the names of the clusters a Kubecost aggregator has cost for over the last day,
-// sorted. It is not scoped to a cluster: the point is to see them all. OpenCost knows only its own.
+// clusterNamesWindow is how far back the clusters of a Kubecost aggregator are looked for.
+const clusterNamesWindow = "7d"
+
+// ListClusters returns the names of the clusters a Kubecost aggregator has cost for over the last
+// clusterNamesWindow, sorted. It is not scoped to a cluster: the point is to see them all. OpenCost knows
+// only its own. The window is long so that a cluster with no cost for a day or two, an agent down over a
+// weekend, is still named.
 func (c *Client) ListClusters(ctx context.Context) ([]string, error) {
 	if !c.kubecost {
 		return nil, nil
 	}
 	params := url.Values{}
-	params.Set("window", "24h")
+	params.Set("window", clusterNamesWindow)
 	params.Set("aggregate", "cluster")
 	params.Set("accumulate", "true")
 	params.Set("includeIdle", "false")

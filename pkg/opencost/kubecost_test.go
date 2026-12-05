@@ -343,6 +343,7 @@ func TestListClusters_NamesEveryClusterKubecostKnows(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"eks-eu", "eks-hub"}, clusters)
 	assert.Equal(t, "cluster", got.Get("aggregate"))
+	assert.Equal(t, "7d", got.Get("window"), "a cluster quiet for a weekend is still named")
 	assert.False(t, got.Has("filter"), "not scoped to the client's own cluster")
 }
 
