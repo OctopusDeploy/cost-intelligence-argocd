@@ -234,6 +234,24 @@ func TestRecordOnce_SkipsButKeepsApplicationsOnAnotherClusterUnlessPruning(t *te
 	assert.Equal(t, []string{"2026-10-01"}, store.storedDates(web), "its history is kept and not added to")
 }
 
+// A cluster of the backend with no cost for a few days is missing from its list. What was recorded in
+// it is its own: pruning keeps it, and still deletes the cost measured without a cluster.
+func TestRecordOnce_PruningKeepsACostMeasuredInTheClusterTheApplicationIsNamedAfter(t *testing.T) {
+	t.Parallel()
+
+	quiet := record(web, "shop", webDeploy)
+	quiet.Cluster = "eks-prod"
+	store := newFakeStore(quiet, record(worker, "shop", nil))
+	source := &fakeOpenCost{}
+	apps := fakeApps{apps: []exporter.Application{application(web, "", "eks-prod"), application(worker, "", "eks-far")}}
+
+	require.NoError(t, newTestRecorder(store, source, "2026-10-03T12:00:00Z").WithApplications(apps).PruneRemote().RecordOnce(context.Background()))
+
+	require.Len(t, store.latest, 1)
+	assert.Equal(t, web.Name, store.latest[0].ApplicationName, "kept: measured in eks-prod, the cluster it is named after")
+	assert.Empty(t, source.calls, "and not measured while the backend does not list its cluster")
+}
+
 func TestRecordOnce_ADestinationNamedOtherThanInClusterIsRemote(t *testing.T) {
 	t.Parallel()
 
@@ -245,6 +263,27 @@ func TestRecordOnce_ADestinationNamedOtherThanInClusterIsRemote(t *testing.T) {
 
 	assert.Empty(t, source.calls)
 	assert.Empty(t, store.latest)
+}
+
+// unsettledScope maps nothing, as the clusters of a cost backend that is down.
+type unsettledScope struct{}
+
+func (unsettledScope) ClusterFor(exporter.Destination) (string, bool) { return "", false }
+func (unsettledScope) Settled() bool                                  { return false }
+func (unsettledScope) Read() bool                                     { return false }
+func (unsettledScope) WaitRead(context.Context)                       {}
+
+func TestRecordOnce_DeletesNothingWhileTheClustersOfTheBackendAreUnknown(t *testing.T) {
+	t.Parallel()
+
+	store := newFakeStore(record(web, "shop", webDeploy))
+	source := &fakeOpenCost{}
+	apps := fakeApps{apps: []exporter.Application{application(web, "", "eks-prod")}}
+
+	require.NoError(t, newTestRecorder(store, source, "2026-10-03T12:00:00Z").WithApplications(apps).WithScope(unsettledScope{}).PruneRemote().RecordOnce(context.Background()))
+
+	assert.Empty(t, source.calls, "it is not measured")
+	assert.Len(t, store.latest, 1, "its cost is kept until the clusters are known")
 }
 
 func TestRecordOnce_RecordsEveryApplicationWhenTheApplicationsCannotBeListed(t *testing.T) {
@@ -392,4 +431,46 @@ func (o *signalSource) GetDailyTimeSeries(context.Context, string, time.Time, ti
 	default:
 	}
 	return nil, nil
+}
+
+func TestRecordOnce_RetentionKeepsEveryQueryWithinWhatTheSourceHas(t *testing.T) {
+	t.Parallel()
+
+	store := newFakeStore(record(web, "shop", webDeploy))
+	source := &fakeOpenCost{costs: costsFrom("shop", "2026-06-01", "2026-10-03", 2)}
+	recorder := newTestRecorder(store, source, "2026-10-03T12:00:00Z").WithRetention(15)
+
+	require.NoError(t, recorder.RecordOnce(context.Background()))
+
+	assert.Equal(t, []call{{"shop", "2026-09-19", "2026-10-02", models.ScopeApplication}}, source.calls,
+		"one window of 15 days, not the 30 the source would refuse")
+	assert.Len(t, store.storedDates(web), 14)
+}
+
+func TestRecordOnce_RetentionCatchesUpInWindowsThatFit(t *testing.T) {
+	t.Parallel()
+
+	store := newFakeStore(record(web, "shop", webDeploy))
+	store.progress[web] = models.DailyProgress{Through: "2026-09-01", Scope: models.ScopeApplication}
+	source := &fakeOpenCost{costs: costsFrom("shop", "2026-06-01", "2026-10-03", 2)}
+	recorder := newTestRecorder(store, source, "2026-10-03T12:00:00Z").WithRetention(15)
+
+	require.NoError(t, recorder.RecordOnce(context.Background()))
+
+	assert.Equal(t, []call{{"shop", "2026-09-19", "2026-10-02", models.ScopeApplication}}, source.calls,
+		"a gap longer than the source keeps is skipped, not asked for")
+}
+
+func TestRecordOnce_RetentionDoesNotPruneWhatIsAlreadyStored(t *testing.T) {
+	t.Parallel()
+
+	store := newFakeStore(record(web, "shop", webDeploy))
+	require.NoError(t, store.SaveDailyCosts(context.Background(), web, "shop", models.ScopeApplication,
+		[]models.DailyCost{{Date: "2026-08-01", TotalCost: 5}}))
+	source := &fakeOpenCost{costs: costsFrom("shop", "2026-06-01", "2026-10-03", 2)}
+	recorder := newTestRecorder(store, source, "2026-10-03T12:00:00Z").WithRetention(15)
+
+	require.NoError(t, recorder.RecordOnce(context.Background()))
+
+	assert.Contains(t, store.storedDates(web), "2026-08-01", "history older than the source's is what DAILY_HISTORY_DAYS keeps")
 }
