@@ -46,6 +46,7 @@ var appScopedRoutes = []struct{ method, path string }{
 	{http.MethodGet, "/api/cost-analysis/redis/orphaned-pods"},
 	{http.MethodGet, "/api/cost-analysis/redis/rightsizing"},
 	{http.MethodPost, "/api/cost-analysis/redis/cloud-estimate"},
+	{http.MethodPost, "/api/cost-analysis/redis/change-cost"},
 }
 
 func TestAppScopedRoutes_RejectOtherApplications(t *testing.T) {
