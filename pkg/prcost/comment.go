@@ -334,7 +334,8 @@ func workloadRows(cost models.ChangeCost) []string {
 		rows = append(rows, fmt.Sprintf("| %s %s | Skipped: %s | Not priced |\n",
 			sanitizeInline(s.Kind),
 			inlineCode(s.Name),
-			sanitizeTableCell(s.Reason),
+			// The reason can quote a namespace from the manifests, which the PR's author controls.
+			inlineCode(s.Reason),
 		))
 	}
 	return rows
@@ -542,11 +543,6 @@ func inlineCode(s string) string {
 
 func sanitizeInline(s string) string {
 	r := strings.NewReplacer("`", "'", "\n", " ", "\r", " ", "|", "/")
-	return strings.TrimSpace(r.Replace(s))
-}
-
-func sanitizeTableCell(s string) string {
-	r := strings.NewReplacer("\n", " ", "\r", " ", "|", "/")
 	return strings.TrimSpace(r.Replace(s))
 }
 

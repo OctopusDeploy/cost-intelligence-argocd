@@ -262,3 +262,23 @@ func TestRenderComment_NotesResourcesThatAreNotPriced(t *testing.T) {
 	assert.Contains(t, body, "No change to CPU or memory requests or replicas, so no change in cost is expected.")
 	assert.Contains(t, body, "> [!NOTE]\n> This PR also changes `amd.com/gpu`, `nvidia.com/gpu` in `shop:checkout`, which is not priced.\n")
 }
+
+func TestRenderComment_SkippedWorkloadReasonIsCode(t *testing.T) {
+	t.Parallel()
+
+	// The server's reason quotes the namespace a manifest names, which the pull request author controls.
+	reason := "deploys to namespace [x](https://example.com) @org/team, not the application's namespace shop"
+	body := RenderComment(CommentInput{
+		BaseSHA: "1111111",
+		HeadSHA: "2222222",
+		Figures: FiguresFull,
+		Apps: []AppEstimate{{
+			App: models.AppRef{Namespace: "shop", Name: "checkout"},
+			Cost: models.ChangeCost{
+				Skipped: []models.SkippedWorkload{{Kind: "Deployment", Name: "api", Reason: reason}},
+			},
+		}},
+	})
+	assert.Contains(t, body, "| Deployment `api` | Skipped: `"+reason+"` | Not priced |")
+	assert.NotContains(t, body, "Skipped: "+reason)
+}
