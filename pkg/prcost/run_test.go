@@ -95,7 +95,31 @@ func TestRun_SkipsForkPRs(t *testing.T) {
 		Apps: []AppMapping{{App: models.AppRef{Namespace: "shop", Name: "checkout"}, Patterns: []string{"apps/checkout/**"}}},
 	}, argo, gh)
 	require.NoError(t, err)
-	assert.True(t, res.SkippedFork)
+	assert.True(t, res.Skipped)
+	assert.Equal(t, StatusSkipped, res.Status)
+	assert.Zero(t, argo.called)
+	assert.Zero(t, gh.upsertCount)
+}
+
+func TestRun_SkipsDependabotPRs(t *testing.T) {
+	t.Parallel()
+
+	argo := &fakeArgoCD{}
+	gh := &fakeGitHub{files: []string{"apps/checkout/deploy.yaml"}}
+	res, err := Run(context.Background(), Config{
+		Event: PullRequestEvent{
+			RepoFullName:     "acme/gitops",
+			Number:           8,
+			BaseSHA:          "aaaaaaa",
+			HeadSHA:          "bbbbbbb",
+			BaseRepoFullName: "acme/gitops",
+			HeadRepoFullName: "acme/gitops",
+			AuthorLogin:      "dependabot[bot]",
+		},
+		Apps: []AppMapping{{App: models.AppRef{Namespace: "shop", Name: "checkout"}, Patterns: []string{"apps/checkout/**"}}},
+	}, argo, gh)
+	require.NoError(t, err)
+	assert.True(t, res.Skipped)
 	assert.Equal(t, StatusSkipped, res.Status)
 	assert.Zero(t, argo.called)
 	assert.Zero(t, gh.upsertCount)

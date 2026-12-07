@@ -32,6 +32,7 @@ func TestParsePullRequestEvent(t *testing.T) {
 	assert.Equal(t, "acme/gitops", ev.RepoFullName)
 	assert.Equal(t, 42, ev.Number)
 	assert.False(t, ev.IsFork())
+	assert.Empty(t, ev.SkipReason())
 
 	forkRepo := filepath.Join(dir, "fork.json")
 	require.NoError(t, os.WriteFile(forkRepo, []byte(`{
@@ -46,6 +47,28 @@ func TestParsePullRequestEvent(t *testing.T) {
 	evFork, err := ParsePullRequestEvent(forkRepo)
 	require.NoError(t, err)
 	assert.True(t, evFork.IsFork())
+	assert.Equal(t, "from a fork", evFork.SkipReason())
+
+	dependabot := filepath.Join(dir, "dependabot.json")
+	require.NoError(t, os.WriteFile(dependabot, []byte(`{
+		"repository": {"full_name": "acme/gitops"},
+		"sender": {"login": "octocat"},
+		"pull_request": {
+			"number": 44,
+			"user": {"login": "dependabot[bot]"},
+			"base": {"sha": "aaaaaaa", "repo": {"full_name": "acme/gitops"}},
+			"head": {"sha": "bbbbbbb", "repo": {"full_name": "acme/gitops"}}
+		}
+	}`), 0o600))
+
+	evBot, err := ParsePullRequestEvent(dependabot)
+	require.NoError(t, err)
+	assert.Equal(t, "dependabot[bot]", evBot.AuthorLogin)
+	assert.Equal(t, "octocat", evBot.SenderLogin)
+	assert.Equal(t, "opened by Dependabot", evBot.SkipReason())
+	assert.Equal(t, "opened by Dependabot", PullRequestEvent{
+		BaseRepoFullName: "acme/gitops", HeadRepoFullName: "acme/gitops", SenderLogin: "dependabot[bot]",
+	}.SkipReason())
 }
 
 func TestGitHubClient_FilesMergeBaseAndUpsertComment(t *testing.T) {

@@ -41,13 +41,13 @@ const (
 	StatusPartial EstimateStatus = "partial"
 	// StatusNone: none of the change could be priced, so there is no monthly change.
 	StatusNone EstimateStatus = "none"
-	// StatusSkipped: the pull request was not estimated at all, as it comes from a fork.
+	// StatusSkipped: the pull request was not estimated at all, as it comes from a fork or Dependabot.
 	StatusSkipped EstimateStatus = "skipped"
 )
 
 // Result summarizes what Run did.
 type Result struct {
-	SkippedFork   bool
+	Skipped       bool
 	Status        EstimateStatus
 	AppsMatched   int
 	AppsEstimated int
@@ -64,9 +64,9 @@ func Run(ctx context.Context, cfg Config, argocd ArgoCD, gh GitHub) (Result, err
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	if cfg.Event.IsFork() {
-		logf("Skipping pull request #%d from fork %q", cfg.Event.Number, cfg.Event.HeadRepoFullName)
-		return Result{SkippedFork: true, Status: StatusSkipped}, nil
+	if reason := cfg.Event.SkipReason(); reason != "" {
+		logf("Skipping pull request #%d %s (head %q)", cfg.Event.Number, reason, cfg.Event.HeadRepoFullName)
+		return Result{Skipped: true, Status: StatusSkipped}, nil
 	}
 
 	files, err := gh.ListPRFiles(ctx, cfg.Event.RepoFullName, cfg.Event.Number)

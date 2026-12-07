@@ -31,11 +31,11 @@ func execute(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// Check for fork pull requests before requiring secrets: GitHub withholds repository secrets
-	// on pull_request events from forks, so argocd-token is empty there.
-	if event.IsFork() {
-		log.Printf("Skipping pull request #%d from fork %q", event.Number, event.HeadRepoFullName)
-		return writeOutputs(os.Getenv("GITHUB_OUTPUT"), prcost.Result{SkippedFork: true, Status: prcost.StatusSkipped})
+	// Check for fork and Dependabot pull requests before requiring secrets: GitHub withholds
+	// repository secrets from both, so argocd-token is empty there.
+	if reason := event.SkipReason(); reason != "" {
+		log.Printf("Skipping pull request #%d %s (head %q)", event.Number, reason, event.HeadRepoFullName) //nolint:gosec // reason is one of SkipReason's fixed strings; the repository name is quoted
+		return writeOutputs(os.Getenv("GITHUB_OUTPUT"), prcost.Result{Skipped: true, Status: prcost.StatusSkipped})
 	}
 
 	argocdURL := envInput("argocd-url")

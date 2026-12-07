@@ -27,11 +27,32 @@ type PullRequestEvent struct {
 	HeadSHA          string
 	BaseRepoFullName string
 	HeadRepoFullName string
+	// AuthorLogin is the pull request's author, SenderLogin the user whose action triggered the run
+	// (the event's sender, which GitHub also sets as GITHUB_ACTOR).
+	AuthorLogin string
+	SenderLogin string
 }
+
+// dependabotLogin is the account Dependabot opens and updates pull requests as.
+const dependabotLogin = "dependabot[bot]"
 
 // IsFork reports whether the pull request originates from a fork repository.
 func (e PullRequestEvent) IsFork() bool {
 	return e.HeadRepoFullName == "" || !strings.EqualFold(e.HeadRepoFullName, e.BaseRepoFullName)
+}
+
+// SkipReason returns why the pull request is not estimated, or "" when it is. GitHub withholds
+// repository secrets from pull requests opened from forks and from runs Dependabot triggers, so the
+// Argo CD token is empty there.
+func (e PullRequestEvent) SkipReason() string {
+	switch {
+	case e.IsFork():
+		return "from a fork"
+	case e.AuthorLogin == dependabotLogin || e.SenderLogin == dependabotLogin:
+		return "opened by Dependabot"
+	default:
+		return ""
+	}
 }
 
 // ParsePullRequestEvent reads and parses a GitHub Actions pull_request webhook payload file.
@@ -43,7 +64,10 @@ func ParsePullRequestEvent(path string) (PullRequestEvent, error) {
 	var payload struct {
 		PullRequest *struct {
 			Number int `json:"number"`
-			Base   struct {
+			User   struct {
+				Login string `json:"login"`
+			} `json:"user"`
+			Base struct {
 				SHA  string `json:"sha"`
 				Repo *struct {
 					FullName string `json:"full_name"`
@@ -59,6 +83,9 @@ func ParsePullRequestEvent(path string) (PullRequestEvent, error) {
 		Repository struct {
 			FullName string `json:"full_name"`
 		} `json:"repository"`
+		Sender struct {
+			Login string `json:"login"`
+		} `json:"sender"`
 	}
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return PullRequestEvent{}, fmt.Errorf("parse GitHub event JSON: %w", err)
@@ -75,6 +102,8 @@ func ParsePullRequestEvent(path string) (PullRequestEvent, error) {
 		Number:       pr.Number,
 		BaseSHA:      pr.Base.SHA,
 		HeadSHA:      pr.Head.SHA,
+		AuthorLogin:  pr.User.Login,
+		SenderLogin:  payload.Sender.Login,
 	}
 	if pr.Base.Repo != nil {
 		ev.BaseRepoFullName = pr.Base.Repo.FullName

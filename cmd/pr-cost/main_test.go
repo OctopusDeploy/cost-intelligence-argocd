@@ -71,31 +71,46 @@ func TestWriteOutputs(t *testing.T) {
 	}
 }
 
-func TestExecute_SkipsForkBeforeRequiringSecrets(t *testing.T) {
-	dir := t.TempDir()
-	eventPath := filepath.Join(dir, "event.json")
-	require.NoError(t, os.WriteFile(eventPath, []byte(`{
-		"repository": {"full_name": "acme/gitops"},
-		"pull_request": {
-			"number": 55,
-			"base": {"sha": "aaaaaaa", "repo": {"full_name": "acme/gitops"}},
-			"head": {"sha": "bbbbbbb", "repo": {"full_name": "fork/gitops"}}
-		}
-	}`), 0o600))
-	outPath := filepath.Join(dir, "output")
+// TestExecute_SkipsBeforeRequiringSecrets: GitHub withholds repository secrets from pull requests
+// opened from forks and by Dependabot, so both are skipped before any input is validated.
+func TestExecute_SkipsBeforeRequiringSecrets(t *testing.T) {
+	tests := map[string]struct {
+		headRepo, author, sender string
+	}{
+		"fork":                 {headRepo: "fork/gitops", author: "contributor", sender: "contributor"},
+		"Dependabot as author": {headRepo: "acme/gitops", author: "dependabot[bot]", sender: "dependabot[bot]"},
+		"Dependabot as actor":  {headRepo: "acme/gitops", author: "octocat", sender: "dependabot[bot]"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			eventPath := filepath.Join(dir, "event.json")
+			require.NoError(t, os.WriteFile(eventPath, []byte(`{
+				"repository": {"full_name": "acme/gitops"},
+				"sender": {"login": "`+tc.sender+`"},
+				"pull_request": {
+					"number": 55,
+					"user": {"login": "`+tc.author+`"},
+					"base": {"sha": "aaaaaaa", "repo": {"full_name": "acme/gitops"}},
+					"head": {"sha": "bbbbbbb", "repo": {"full_name": "`+tc.headRepo+`"}}
+				}
+			}`), 0o600))
+			outPath := filepath.Join(dir, "output")
 
-	t.Setenv("GITHUB_EVENT_PATH", eventPath)
-	t.Setenv("GITHUB_OUTPUT", outPath)
-	t.Setenv("INPUT_ARGOCD-URL", "")
-	t.Setenv("INPUT_ARGOCD_URL", "")
-	t.Setenv("INPUT_ARGOCD-TOKEN", "")
-	t.Setenv("INPUT_ARGOCD_TOKEN", "")
-	t.Setenv("INPUT_GITHUB-TOKEN", "")
-	t.Setenv("INPUT_GITHUB_TOKEN", "")
-	t.Setenv("GITHUB_TOKEN", "")
+			t.Setenv("GITHUB_EVENT_PATH", eventPath)
+			t.Setenv("GITHUB_OUTPUT", outPath)
+			t.Setenv("INPUT_ARGOCD-URL", "")
+			t.Setenv("INPUT_ARGOCD_URL", "")
+			t.Setenv("INPUT_ARGOCD-TOKEN", "")
+			t.Setenv("INPUT_ARGOCD_TOKEN", "")
+			t.Setenv("INPUT_GITHUB-TOKEN", "")
+			t.Setenv("INPUT_GITHUB_TOKEN", "")
+			t.Setenv("GITHUB_TOKEN", "")
 
-	require.NoError(t, execute(context.Background()))
-	raw, err := os.ReadFile(outPath)
-	require.NoError(t, err)
-	assert.Equal(t, "monthly-change=\nestimate-status=skipped\napps-estimated=0\ncomment-id=0\n", string(raw))
+			require.NoError(t, execute(context.Background()))
+			raw, err := os.ReadFile(outPath)
+			require.NoError(t, err)
+			assert.Equal(t, "monthly-change=\nestimate-status=skipped\napps-estimated=0\ncomment-id=0\n", string(raw))
+		})
+	}
 }
