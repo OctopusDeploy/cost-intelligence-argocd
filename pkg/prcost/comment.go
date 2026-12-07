@@ -202,7 +202,9 @@ func evaluateApp(a AppEstimate) evaluatedApp {
 			pricedCount++
 		}
 	}
-	complete := allWorkloadsPriced(a.Cost)
+	// A changed resource that is not priced, such as a GPU, leaves the change incomplete even when every
+	// workload's CPU and memory were priced.
+	complete := allWorkloadsPriced(a.Cost) && len(a.UnpricedChanges) == 0
 	ev := evaluatedApp{
 		AppEstimate: a,
 		pricedCount: pricedCount,

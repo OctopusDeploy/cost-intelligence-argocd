@@ -205,7 +205,8 @@ func estimateApp(ctx context.Context, argocd ArgoCD, app models.AppRef, baseSHA,
 
 // summarizeEstimates returns how much of the change was priced, how many applications have an estimate
 // (fully or in part), and their total monthly change. It uses the comment's own rules, so the outputs
-// agree with the comment: an application with no change has a known change of zero.
+// agree with the comment: an application with no change has a known change of zero, unless a resource
+// that is not priced, such as a GPU, changed.
 func summarizeEstimates(estimates []AppEstimate, skipped int) (status EstimateStatus, appsEstimated int, total float64) {
 	complete := skipped == 0
 	for _, a := range estimates {
@@ -213,7 +214,7 @@ func summarizeEstimates(estimates []AppEstimate, skipped int) (status EstimateSt
 		if !ev.complete {
 			complete = false
 		}
-		if ev.pricedCount > 0 || (len(a.Cost.Workloads) == 0 && len(a.Cost.Skipped) == 0) {
+		if ev.pricedCount > 0 || (len(a.Cost.Workloads) == 0 && len(a.Cost.Skipped) == 0 && len(a.UnpricedChanges) == 0) {
 			appsEstimated++
 			total += a.Cost.MonthlyChange
 		}

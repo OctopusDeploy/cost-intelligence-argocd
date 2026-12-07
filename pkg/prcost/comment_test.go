@@ -263,6 +263,29 @@ func TestRenderComment_NotesResourcesThatAreNotPriced(t *testing.T) {
 	assert.Contains(t, body, "> [!NOTE]\n> This PR also changes `amd.com/gpu`, `nvidia.com/gpu` in `shop:checkout`, which is not priced.\n")
 }
 
+func TestRenderComment_UnpricedResourceMakesTheEstimatePartial(t *testing.T) {
+	t.Parallel()
+
+	// The GPU's cost is not in the change, so neither "After this PR" nor the budget can be stated.
+	body := RenderComment(CommentInput{
+		BaseSHA: "1111111",
+		HeadSHA: "2222222",
+		Figures: FiguresFull,
+		Apps: []AppEstimate{{
+			App:             models.AppRef{Namespace: "shop", Name: "checkout"},
+			Budget:          new(1000.0),
+			UnpricedChanges: []string{"nvidia.com/gpu"},
+			Cost: models.ChangeCost{
+				CurrentMonthly: new(500.0), MonthlyChange: 80,
+				Workloads: []models.WorkloadChange{{Kind: "Deployment", Name: "api", Change: models.WorkloadChanged, MonthlyChange: new(80.0)}},
+			},
+		}},
+	})
+	assert.Contains(t, body, "| `shop:checkout` | $500.00 | — | **+$80.00** (partial) |")
+	assert.NotContains(t, body, "Within budget")
+	assert.NotContains(t, body, "$580.00")
+}
+
 func TestRenderComment_SkippedWorkloadReasonIsCode(t *testing.T) {
 	t.Parallel()
 

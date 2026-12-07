@@ -303,6 +303,19 @@ func TestSummarizeEstimates(t *testing.T) {
 			wantStatus: StatusNone,
 		},
 		{name: "every application skipped", skipped: 2, wantStatus: StatusNone},
+		{
+			name:       "only an unpriced resource changed",
+			estimates:  []AppEstimate{{App: app, UnpricedChanges: []string{"nvidia.com/gpu"}}},
+			wantStatus: StatusNone,
+		},
+		{
+			name: "an unpriced resource changed beside priced workloads",
+			estimates: []AppEstimate{{
+				App: app, UnpricedChanges: []string{"nvidia.com/gpu"},
+				Cost: models.ChangeCost{MonthlyChange: 80, Workloads: []models.WorkloadChange{priced(80)}},
+			}},
+			wantStatus: StatusPartial, wantEstimated: 1, wantTotal: 80,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
