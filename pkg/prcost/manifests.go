@@ -24,14 +24,17 @@ var supportedKinds = map[string]bool{
 }
 
 type manifestHeader struct {
-	Kind     string `json:"kind"`
-	Metadata struct {
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Metadata   struct {
 		Name      string `json:"name"`
 		Namespace string `json:"namespace"`
 	} `json:"metadata"`
 }
 
-type hpaManifest struct {
+// scalerManifest is a HorizontalPodAutoscaler or a KEDA ScaledObject: both name the workload they
+// scale in spec.scaleTargetRef.
+type scalerManifest struct {
 	Spec struct {
 		ScaleTargetRef *scaleTargetRef `json:"scaleTargetRef"`
 	} `json:"spec"`
@@ -81,8 +84,9 @@ type scaleTargetRef struct {
 }
 
 // ExtractWorkloads parses Argo CD's rendered manifests (JSON or YAML strings) into the pod-owning
-// workloads expected by POST /{app}/change-cost. Workloads targeted by a HorizontalPodAutoscaler in
-// the same manifest set are marked Autoscaled, normalizing omitted namespaces to defaultNamespace.
+// workloads expected by POST /{app}/change-cost. Workloads targeted by a HorizontalPodAutoscaler or a
+// KEDA ScaledObject in the same manifest set are marked Autoscaled, normalizing omitted namespaces to
+// defaultNamespace.
 func ExtractWorkloads(manifests []string, defaultNamespace string) ([]models.WorkloadSpec, error) {
 	var workloads []models.WorkloadSpec
 	autoscaled := map[string]bool{}
@@ -102,14 +106,16 @@ func ExtractWorkloads(manifests []string, defaultNamespace string) ([]models.Wor
 			return nil, fmt.Errorf("manifest %d: %w", i, err)
 		}
 		kindLower := strings.ToLower(hdr.Kind)
-		if kindLower == "horizontalpodautoscaler" {
-			var hpa hpaManifest
-			if err := json.Unmarshal(jsonBytes, &hpa); err != nil {
+		if defaultKind, ok := scalerDefaultKind(hdr); ok {
+			var scaler scalerManifest
+			if err := json.Unmarshal(jsonBytes, &scaler); err != nil {
 				return nil, fmt.Errorf("manifest %d (%s %q): %w", i, hdr.Kind, hdr.Metadata.Name, err)
 			}
-			if hpa.Spec.ScaleTargetRef != nil && hpa.Spec.ScaleTargetRef.Kind != "" && hpa.Spec.ScaleTargetRef.Name != "" {
-				ns := cmp.Or(hdr.Metadata.Namespace, defaultNamespace)
-				autoscaled[hpaKey(hpa.Spec.ScaleTargetRef.Kind, ns, hpa.Spec.ScaleTargetRef.Name)] = true
+			if ref := scaler.Spec.ScaleTargetRef; ref != nil && ref.Name != "" {
+				if kind := cmp.Or(ref.Kind, defaultKind); kind != "" {
+					ns := cmp.Or(hdr.Metadata.Namespace, defaultNamespace)
+					autoscaled[hpaKey(kind, ns, ref.Name)] = true
+				}
 			}
 			continue
 		}
@@ -174,6 +180,20 @@ func ExtractWorkloads(manifests []string, defaultNamespace string) ([]models.Wor
 		}
 	}
 	return workloads, nil
+}
+
+// scalerDefaultKind reports whether a manifest is an autoscaler that scales the workload named in its
+// spec.scaleTargetRef, and the kind that reference defaults to when it names none: a KEDA
+// ScaledObject's defaults to Deployment, an HPA's has no default.
+func scalerDefaultKind(hdr manifestHeader) (string, bool) {
+	switch {
+	case strings.EqualFold(hdr.Kind, "HorizontalPodAutoscaler"):
+		return "", true
+	case strings.EqualFold(hdr.Kind, "ScaledObject") && strings.HasPrefix(hdr.APIVersion, "keda.sh/"):
+		return "Deployment", true
+	default:
+		return "", false
+	}
 }
 
 func toJSON(raw string) ([]byte, error) {
