@@ -28,6 +28,7 @@ const (
 type ApplicationInfo struct {
 	Project              string
 	DestinationNamespace string
+	MultiSource          bool
 	Annotations          map[string]string
 }
 
@@ -71,7 +72,8 @@ func (c *ArgoCDClient) GetApplication(ctx context.Context, app models.AppRef) (A
 			Annotations map[string]string `json:"annotations"`
 		} `json:"metadata"`
 		Spec struct {
-			Project     string `json:"project"`
+			Project     string            `json:"project"`
+			Sources     []json.RawMessage `json:"sources"`
 			Destination struct {
 				Namespace string `json:"namespace"`
 			} `json:"destination"`
@@ -83,6 +85,7 @@ func (c *ArgoCDClient) GetApplication(ctx context.Context, app models.AppRef) (A
 	return ApplicationInfo{
 		Project:              cmp.Or(payload.Spec.Project, "default"),
 		DestinationNamespace: payload.Spec.Destination.Namespace,
+		MultiSource:          len(payload.Spec.Sources) > 0,
 		Annotations:          payload.Metadata.Annotations,
 	}, nil
 }

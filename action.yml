@@ -24,6 +24,10 @@ inputs:
     description: 'GitHub token used to list pull request files and post or update the comment.'
     required: false
     default: ${{ github.token }}
+  comment-author:
+    description: 'Expected GitHub login of the managed PR comment (set to "<app-slug>[bot]" when using a custom GitHub App token).'
+    required: false
+    default: ''
   extension-path:
     description: 'Argo CD extension proxy path prefix for Cost Intelligence.'
     required: false

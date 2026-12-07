@@ -98,7 +98,7 @@ func TestGitHubClient_FilesMergeBaseAndUpsertComment(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	cli := NewGitHubClient(srv.URL, "gh-token")
+	cli := NewGitHubClient(srv.URL, "gh-token", "")
 	files, err := cli.ListPRFiles(context.Background(), "acme/gitops", 42)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"apps/new/deploy.yaml", "apps/checkout/deploy.yaml", "README.md"}, files)
@@ -121,4 +121,16 @@ func TestGitHubClient_FilesMergeBaseAndUpsertComment(t *testing.T) {
 	assert.Equal(t, http.MethodPatch, methodUsed)
 	assert.Equal(t, "99", patchedID)
 	assert.Equal(t, CommentMarker+"\nsecond", comments[1]["body"])
+
+	// Custom GitHub App installation token with explicit commentAuthor matches that app's bot.
+	comments = append(comments, map[string]any{
+		"id":   120,
+		"body": CommentMarker + "\ncustom-bot",
+		"user": map[string]string{"login": "my-cost-app[bot]"},
+	})
+	customCli := NewGitHubClient(srv.URL, "gh-token", "my-cost-app[bot]")
+	foundID, ok, err := customCli.FindComment(context.Background(), "acme/gitops", 42)
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, int64(120), foundID)
 }

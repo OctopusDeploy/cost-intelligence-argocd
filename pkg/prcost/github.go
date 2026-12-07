@@ -93,17 +93,21 @@ func ParsePullRequestEvent(path string) (PullRequestEvent, error) {
 
 // GitHubClient talks to the GitHub REST API to list PR files and upsert the cost comment.
 type GitHubClient struct {
-	apiURL     string
-	token      string
-	httpClient *http.Client
+	apiURL        string
+	token         string
+	commentAuthor string
+	httpClient    *http.Client
 }
 
 // NewGitHubClient constructs a GitHubClient targeting apiURL (defaults to https://api.github.com).
-func NewGitHubClient(apiURL, token string) *GitHubClient {
+// commentAuthor, when non-empty, specifies the GitHub login expected to own managed PR comments
+// (for custom GitHub App installation tokens whose /user endpoint returns 403).
+func NewGitHubClient(apiURL, token, commentAuthor string) *GitHubClient {
 	return &GitHubClient{
-		apiURL:     strings.TrimRight(cmp.Or(strings.TrimSpace(apiURL), defaultGitHubAPIURL), "/"),
-		token:      token,
-		httpClient: &http.Client{Timeout: defaultHTTPTimeout},
+		apiURL:        strings.TrimRight(cmp.Or(strings.TrimSpace(apiURL), defaultGitHubAPIURL), "/"),
+		token:         token,
+		commentAuthor: strings.TrimSpace(commentAuthor),
+		httpClient:    &http.Client{Timeout: defaultHTTPTimeout},
 	}
 }
 
@@ -153,9 +157,13 @@ func (c *GitHubClient) MergeBase(ctx context.Context, repo, baseSHA, headSHA str
 	return resp.MergeBaseCommit.SHA, nil
 }
 
-// commentAuthor resolves the login that owns comments created with c.token. GitHub Actions'
-// installation token (GITHUB_TOKEN) gets HTTP 403 on /user and posts as github-actions[bot].
-func (c *GitHubClient) commentAuthor(ctx context.Context) (string, error) {
+// resolveCommentAuthor resolves the login that owns comments created with c.token. If an explicit
+// commentAuthor was configured (for custom GitHub App tokens), it is used directly; otherwise /user
+// is queried and HTTP 403 falls back to github-actions[bot].
+func (c *GitHubClient) resolveCommentAuthor(ctx context.Context) (string, error) {
+	if c.commentAuthor != "" {
+		return c.commentAuthor, nil
+	}
 	var user struct {
 		Login string `json:"login"`
 	}
@@ -172,7 +180,7 @@ func (c *GitHubClient) commentAuthor(ctx context.Context) (string, error) {
 // FindComment returns the ID of an existing PR comment authored by this Action's token identity
 // containing CommentMarker, or (0, false, nil).
 func (c *GitHubClient) FindComment(ctx context.Context, repo string, prNumber int) (int64, bool, error) {
-	author, err := c.commentAuthor(ctx)
+	author, err := c.resolveCommentAuthor(ctx)
 	if err != nil {
 		return 0, false, err
 	}

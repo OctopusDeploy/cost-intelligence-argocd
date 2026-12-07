@@ -45,6 +45,12 @@ type workloadSpec struct {
 	Replicas    *int             `json:"replicas"`
 	Template    *podTemplateSpec `json:"template"`
 	JobTemplate *jobTemplateSpec `json:"jobTemplate"`
+	WorkloadRef *workloadRef     `json:"workloadRef"`
+}
+
+type workloadRef struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
 }
 
 type jobTemplateSpec struct {
@@ -55,13 +61,15 @@ type jobTemplateSpec struct {
 
 type podTemplateSpec struct {
 	Spec struct {
-		Containers []manifestContainer `json:"containers"`
+		InitContainers []manifestContainer `json:"initContainers"`
+		Containers     []manifestContainer `json:"containers"`
 	} `json:"spec"`
 }
 
 type manifestContainer struct {
-	Name      string `json:"name"`
-	Resources struct {
+	Name          string `json:"name"`
+	RestartPolicy string `json:"restartPolicy"`
+	Resources     struct {
 		Requests map[string]resource.Quantity `json:"requests"`
 		Limits   map[string]resource.Quantity `json:"limits"`
 	} `json:"resources"`
@@ -114,13 +122,27 @@ func ExtractWorkloads(manifests []string, defaultNamespace string) ([]models.Wor
 			return nil, fmt.Errorf("manifest %d (%s %q): %w", i, hdr.Kind, hdr.Metadata.Name, err)
 		}
 
+		if kindLower == "rollout" && obj.Spec.WorkloadRef != nil && obj.Spec.Template == nil {
+			return nil, fmt.Errorf("rollout %q uses spec.workloadRef, which is not supported yet", hdr.Metadata.Name)
+		}
+
 		tmpl := obj.Spec.Template
 		if kindLower == "cronjob" && obj.Spec.JobTemplate != nil {
 			tmpl = obj.Spec.JobTemplate.Spec.Template
 		}
 		var containers []models.ContainerSpec
 		if tmpl != nil {
-			containers = make([]models.ContainerSpec, 0, len(tmpl.Spec.Containers))
+			containers = make([]models.ContainerSpec, 0, len(tmpl.Spec.Containers)+len(tmpl.Spec.InitContainers))
+			for _, c := range tmpl.Spec.InitContainers {
+				// Native Kubernetes sidecars (restartPolicy: Always) run for the pod's full lifetime;
+				// ordinary one-shot init containers do not.
+				if strings.EqualFold(c.RestartPolicy, "Always") {
+					containers = append(containers, models.ContainerSpec{
+						Name:     c.Name,
+						Requests: effectiveRequests(c),
+					})
+				}
+			}
 			for _, c := range tmpl.Spec.Containers {
 				containers = append(containers, models.ContainerSpec{
 					Name:     c.Name,

@@ -125,6 +125,9 @@ func estimateApp(ctx context.Context, argocd ArgoCD, app models.AppRef, baseSHA,
 		logf("Skipping %s: failed to read Application: %v", app, err)
 		return AppEstimate{}, &SkippedApp{App: app, Reason: "could not be read from Argo CD: " + inlineCode(err.Error())}
 	}
+	if info.MultiSource {
+		return AppEstimate{}, &SkippedApp{App: app, Reason: "uses multiple sources, which PR cost estimation does not support yet"}
+	}
 
 	baseManifests, err := argocd.GetManifests(ctx, app, baseSHA)
 	if err != nil {

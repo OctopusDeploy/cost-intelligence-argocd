@@ -147,3 +147,57 @@ func TestFormatMoney(t *testing.T) {
 	assert.Equal(t, "+$1,234.56", formatSignedMoney(1234.56))
 	assert.Equal(t, "−$1,234.56", formatSignedMoney(-1234.56))
 }
+
+func TestRenderComment_PartialEstimateKeepsTotalsUnknown(t *testing.T) {
+	t.Parallel()
+
+	out := RenderComment(CommentInput{
+		BaseSHA: "1111111",
+		HeadSHA: "2222222",
+		Figures: FiguresFull,
+		Apps: []AppEstimate{{
+			App:    models.AppRef{Namespace: "shop", Name: "checkout"},
+			Budget: new(450.0),
+			Cost: models.ChangeCost{
+				Scope:          models.ScopeApplication,
+				CurrentMonthly: new(400.0),
+				MonthlyChange:  10.0,
+				Workloads: []models.WorkloadChange{
+					{Kind: "Deployment", Name: "api", Change: models.WorkloadChanged, Basis: models.BasisMeasured, MonthlyChange: new(10.0)},
+					{Kind: "DaemonSet", Name: "agent", Change: models.WorkloadAdded, Basis: models.BasisNone, MonthlyChange: nil},
+				},
+			},
+		}},
+	})
+	assert.Contains(t, out, "| `shop:checkout` | $400.00 | — | **+$10.00** | — |")
+	assert.NotContains(t, out, "Within budget")
+}
+
+func TestRenderComment_TruncatesLargeDetailsWithinGitHubLimit(t *testing.T) {
+	t.Parallel()
+
+	workloads := make([]models.WorkloadChange, 500)
+	for i := range workloads {
+		workloads[i] = models.WorkloadChange{
+			Kind:          "Deployment",
+			Name:          "very-long-service-workload-name-to-trigger-truncation-0000001",
+			Change:        models.WorkloadChanged,
+			Basis:         models.BasisMeasured,
+			Before:        &models.WorkloadState{Pods: new(2.0), Containers: []models.ContainerSpec{{Name: "app", Requests: models.Resources{CPUCores: 0.5, MemoryBytes: 512 * 1024 * 1024}}}},
+			After:         &models.WorkloadState{Pods: new(4.0), Containers: []models.ContainerSpec{{Name: "app", Requests: models.Resources{CPUCores: 1.0, MemoryBytes: 1024 * 1024 * 1024}}}},
+			MonthlyChange: new(10.0),
+		}
+	}
+	out := RenderComment(CommentInput{
+		BaseSHA: "1111111",
+		HeadSHA: "2222222",
+		Figures: FiguresFull,
+		Apps: []AppEstimate{{
+			App:  models.AppRef{Namespace: "shop", Name: "checkout"},
+			Cost: models.ChangeCost{CurrentMonthly: new(500.0), MonthlyChange: 5000.0, Workloads: workloads},
+		}},
+	})
+	assert.LessOrEqual(t, len(out), 65536)
+	assert.Contains(t, out, "more workload changes omitted to stay within GitHub's comment size limit")
+	assert.Contains(t, out, "| `shop:checkout` | $500.00 | $5,500.00 | **+$5,000.00** | — |")
+}

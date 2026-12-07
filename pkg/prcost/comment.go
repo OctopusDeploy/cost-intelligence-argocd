@@ -13,6 +13,9 @@ import (
 // update it in place rather than posting duplicates.
 const CommentMarker = "<!-- cost-intelligence:pr-cost -->"
 
+// maxCommentChars keeps rendered comments safely below GitHub's 65,536-character limit.
+const maxCommentChars = 60000
+
 // FiguresMode controls whether the PR comment shows full dollar totals and budgets or only the
 // cost change (recommended for public repositories).
 type FiguresMode string
@@ -113,40 +116,48 @@ func RenderComment(in CommentInput) string {
 				b.WriteString("\n")
 			}
 		}
-
-		b.WriteString("<details><summary>What changed</summary>\n\n")
-		for _, a := range priced {
-			fmt.Fprintf(&b, "#### `%s`\n\n", sanitizeInline(a.App.String()))
-			writeWorkloadTable(&b, a.Cost)
-			b.WriteString("\n")
-		}
-		if fn := footnotes(priced); fn != "" {
-			b.WriteString(fn)
-			b.WriteString("\n\n")
-		}
-		b.WriteString("</details>\n\n")
 	}
 
+	var suffix strings.Builder
 	if len(in.Skipped) > 0 {
-		b.WriteString("Not estimated:\n\n")
+		suffix.WriteString("Not estimated:\n\n")
 		for _, s := range in.Skipped {
-			fmt.Fprintf(&b, "- `%s` %s.\n", sanitizeInline(s.App.String()), strings.TrimSuffix(sanitizeReason(s.Reason), "."))
+			fmt.Fprintf(&suffix, "- `%s` %s.\n", sanitizeInline(s.App.String()), strings.TrimSuffix(sanitizeReason(s.Reason), "."))
 		}
-		b.WriteString("\n")
+		suffix.WriteString("\n")
 	}
-
-	fmt.Fprintf(&b,
+	fmt.Fprintf(&suffix,
 		"<sub>Estimated by Cost Intelligence for Argo CD from the manifests Argo CD renders at `%s` (base) and `%s` (this PR), "+
 			"priced at what this cluster paid per CPU and GB-hour over the last day. Billed at the larger of request and use, as OpenCost does. "+
 			"Measured cost after the sync can differ.</sub>\n",
 		shortSHA(in.BaseSHA), shortSHA(in.HeadSHA),
 	)
+
+	if len(priced) > 0 {
+		budget := maxCommentChars - b.Len() - suffix.Len()
+		b.WriteString(renderDetails(priced, budget))
+	}
+	b.WriteString(suffix.String())
 	return b.String()
+}
+
+func allWorkloadsPriced(cost models.ChangeCost) bool {
+	if len(cost.Skipped) > 0 {
+		return false
+	}
+	for _, w := range cost.Workloads {
+		if w.MonthlyChange == nil {
+			return false
+		}
+	}
+	return true
 }
 
 func evaluateApp(a AppEstimate) evaluatedApp {
 	ev := evaluatedApp{AppEstimate: a}
-	if a.Cost.CurrentMonthly != nil {
+	// Only project "After this PR" and evaluate budget when both a stored baseline exists and every
+	// changed workload was priced; a partial subtotal could falsely report "Within budget".
+	if a.Cost.CurrentMonthly != nil && allWorkloadsPriced(a.Cost) {
 		after := math.Max(0, *a.Cost.CurrentMonthly+a.Cost.MonthlyChange)
 		ev.after = &after
 		if a.Budget != nil {
@@ -200,24 +211,70 @@ func budgetAlert(a evaluatedApp, full bool) string {
 	return fmt.Sprintf("> [!WARNING]\n> After this PR %s is %s.\n", ref, strings.ToLower(a.budget.Level.Label()))
 }
 
-func writeWorkloadTable(b *strings.Builder, cost models.ChangeCost) {
-	b.WriteString("| Workload | Change | Monthly cost |\n")
-	b.WriteString("|:--|:--|--:|\n")
+func renderDetails(priced []evaluatedApp, maxChars int) string {
+	const (
+		openTag  = "<details><summary>What changed</summary>\n\n"
+		closeTag = "</details>\n\n"
+		// Reserve space for footnotes, truncation notice, and closing tag.
+		truncReserve = 400
+	)
+	fn := footnotes(priced)
+	fnBlock := ""
+	if fn != "" {
+		fnBlock = fn + "\n\n"
+	}
+	limit := maxChars - len(openTag) - len(closeTag) - len(fnBlock) - truncReserve
+
+	var body strings.Builder
+	omitted := 0
+	truncated := false
+	for _, a := range priced {
+		rows := workloadRows(a.Cost)
+		if truncated {
+			omitted += len(rows)
+			continue
+		}
+		header := fmt.Sprintf("#### %s\n\n| Workload | Change | Monthly cost |\n|:--|:--|--:|\n", inlineCode(a.App.String()))
+		if body.Len()+len(header) > limit {
+			truncated = true
+			omitted += len(rows)
+			continue
+		}
+		body.WriteString(header)
+		for idx, row := range rows {
+			if body.Len()+len(row)+1 > limit {
+				truncated = true
+				omitted += len(rows) - idx
+				break
+			}
+			body.WriteString(row)
+		}
+		body.WriteString("\n")
+	}
+	if omitted > 0 {
+		fmt.Fprintf(&body, "_… and %d more workload changes omitted to stay within GitHub's comment size limit._\n\n", omitted)
+	}
+	return openTag + body.String() + fnBlock + closeTag
+}
+
+func workloadRows(cost models.ChangeCost) []string {
+	rows := make([]string, 0, len(cost.Workloads)+len(cost.Skipped))
 	for _, w := range cost.Workloads {
-		fmt.Fprintf(b, "| %s `%s` | %s | %s |\n",
+		rows = append(rows, fmt.Sprintf("| %s %s | %s | %s |\n",
 			sanitizeInline(w.Kind),
-			sanitizeInline(w.Name),
+			inlineCode(w.Name),
 			describeWorkloadChange(w),
 			deltaCell(w),
-		)
+		))
 	}
 	for _, s := range cost.Skipped {
-		fmt.Fprintf(b, "| %s `%s` | Skipped: %s | Not priced |\n",
+		rows = append(rows, fmt.Sprintf("| %s %s | Skipped: %s | Not priced |\n",
 			sanitizeInline(s.Kind),
-			sanitizeInline(s.Name),
+			inlineCode(s.Name),
 			sanitizeTableCell(s.Reason),
-		)
+		))
 	}
+	return rows
 }
 
 func deltaCell(w models.WorkloadChange) string {

@@ -25,6 +25,10 @@ func TestExtractWorkloads(t *testing.T) {
 				"replicas": 3,
 				"template": {
 					"spec": {
+						"initContainers": [
+							{"name": "migrate", "resources": {"requests": {"cpu": "500m", "memory": "256Mi"}}},
+							{"name": "mesh-proxy", "restartPolicy": "Always", "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}}}
+						],
 						"containers": [
 							{"name": "api", "resources": {"requests": {"cpu": 1, "memory": 536870912}}},
 							{"name": "sidecar", "resources": {"limits": {"cpu": "200m", "memory": "128Mi"}}},
@@ -91,6 +95,7 @@ spec:
 		Replicas:   new(3),
 		Autoscaled: true,
 		Containers: []models.ContainerSpec{
+			{Name: "mesh-proxy", Requests: models.Resources{CPUCores: 0.1, MemoryBytes: 64 * 1024 * 1024}},
 			{Name: "api", Requests: models.Resources{CPUCores: 1.0, MemoryBytes: 512 * 1024 * 1024}},
 			{Name: "sidecar", Requests: models.Resources{CPUCores: 0.2, MemoryBytes: 128 * 1024 * 1024}},
 			{Name: "zero-req", Requests: models.Resources{CPUCores: 0, MemoryBytes: 0}},
@@ -137,4 +142,14 @@ func TestExtractWorkloads_Errors(t *testing.T) {
 		"spec": {"template": {"spec": {"containers": [{"name": "app", "resources": {"requests": {"cpu": "not-a-qty"}}}]}}}
 	}`}, "shop")
 	require.Error(t, err)
+
+	// Argo Rollout using spec.workloadRef instead of spec.template returns an explicit error.
+	_, err = ExtractWorkloads([]string{`{
+		"apiVersion": "argoproj.io/v1alpha1",
+		"kind": "Rollout",
+		"metadata": {"name": "web", "namespace": "shop"},
+		"spec": {"workloadRef": {"apiVersion": "apps/v1", "kind": "Deployment", "name": "web"}}
+	}`}, "shop")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "workloadRef")
 }

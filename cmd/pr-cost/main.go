@@ -67,7 +67,7 @@ func execute(ctx context.Context) error {
 	}
 
 	argo := prcost.NewArgoCDClient(argocdURL, argocdToken, envInput("extension-path"), insecure)
-	gh := prcost.NewGitHubClient(os.Getenv("GITHUB_API_URL"), githubToken)
+	gh := prcost.NewGitHubClient(os.Getenv("GITHUB_API_URL"), githubToken, envInput("comment-author"))
 
 	res, err := prcost.Run(ctx, prcost.Config{
 		Event:   event,

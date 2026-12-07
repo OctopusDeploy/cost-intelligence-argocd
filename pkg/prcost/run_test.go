@@ -119,12 +119,14 @@ func TestRun_MixedEstimatedRemoteAndFailedApps(t *testing.T) {
 
 	checkout := models.AppRef{Namespace: "shop", Name: "checkout"}
 	remote := models.AppRef{Namespace: "eu", Name: "web"}
+	multi := models.AppRef{Namespace: "shop", Name: "multi"}
 	broken := models.AppRef{Namespace: "shop", Name: "legacy"}
 
 	argo := &fakeArgoCD{
 		apps: map[models.AppRef]ApplicationInfo{
-			checkout: {Project: "commerce", Annotations: map[string]string{BudgetAnnotation: "450"}},
+			checkout: {Project: "commerce", DestinationNamespace: "shop", Annotations: map[string]string{BudgetAnnotation: "450"}},
 			remote:   {Project: "commerce"},
+			multi:    {Project: "commerce", MultiSource: true},
 		},
 		appErr: map[models.AppRef]error{
 			broken: errors.New("HTTP 404: app not found"),
@@ -159,17 +161,19 @@ func TestRun_MixedEstimatedRemoteAndFailedApps(t *testing.T) {
 		Apps: []AppMapping{
 			{App: checkout, Patterns: []string{"apps/**"}},
 			{App: remote, Patterns: []string{"apps/**"}},
+			{App: multi, Patterns: []string{"apps/**"}},
 			{App: broken, Patterns: []string{"apps/**"}},
 		},
 		Figures: FiguresFull,
 	}, argo, gh)
 	require.NoError(t, err)
-	assert.Equal(t, 3, res.AppsMatched)
+	assert.Equal(t, 4, res.AppsMatched)
 	assert.Equal(t, 1, res.AppsEstimated)
 	assert.InDelta(t, 80.0, res.MonthlyChange, 1e-9)
 	assert.Equal(t, int64(101), res.CommentID)
 	assert.Contains(t, gh.upsertedBody, "| `shop:checkout` | $400.00 | $480.00 | **+$80.00** | Over budget (107% of $450.00) |")
 	assert.Contains(t, gh.upsertedBody, "`1234567` (base) and `bbbbbbb` (this PR)")
 	assert.Contains(t, gh.upsertedBody, "- `eu:web` deploys to another cluster, which this service does not measure.")
+	assert.Contains(t, gh.upsertedBody, "- `shop:multi` uses multiple sources, which PR cost estimation does not support yet.")
 	assert.Contains(t, gh.upsertedBody, "- `shop:legacy` could not be read from Argo CD: `HTTP 404: app not found`.")
 }
