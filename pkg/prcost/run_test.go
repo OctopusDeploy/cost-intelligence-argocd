@@ -20,6 +20,7 @@ type fakeArgoCD struct {
 	manifestErr map[string]error    // key: app + "@" + rev
 	costs       map[models.AppRef]models.ChangeCost
 	estimateErr map[models.AppRef]error
+	requests    map[models.AppRef]models.ChangeRequest // what EstimateChange was asked to price
 	called      int
 }
 
@@ -39,7 +40,11 @@ func (f *fakeArgoCD) GetManifests(_ context.Context, app models.AppRef, revision
 	return f.manifests[key], nil
 }
 
-func (f *fakeArgoCD) EstimateChange(_ context.Context, app models.AppRef, _ string, _ models.ChangeRequest) (models.ChangeCost, error) {
+func (f *fakeArgoCD) EstimateChange(_ context.Context, app models.AppRef, _ string, req models.ChangeRequest) (models.ChangeCost, error) {
+	if f.requests == nil {
+		f.requests = map[models.AppRef]models.ChangeRequest{}
+	}
+	f.requests[app] = req
 	if err := f.estimateErr[app]; err != nil {
 		return models.ChangeCost{}, err
 	}
@@ -169,6 +174,9 @@ func TestRun_MixedEstimatedRemoteAndFailedApps(t *testing.T) {
 			broken: errors.New("HTTP 404: app not found"),
 		},
 		manifests: map[string][]string{
+			// The merge base and the base branch's tip render differently: the estimate must use the
+			// merge base, or changes merged to the base branch since the PR branched would be counted.
+			"shop:checkout@aaaaaaa": {`{"kind":"Deployment","metadata":{"name":"api","namespace":"shop"},"spec":{"replicas":9,"template":{"spec":{"containers":[{"name":"api","resources":{"requests":{"cpu":"500m","memory":"512Mi"}}}]}}}}`},
 			"shop:checkout@1234567": {`{"kind":"Deployment","metadata":{"name":"api","namespace":"shop"},"spec":{"replicas":2,"template":{"spec":{"containers":[{"name":"api","resources":{"requests":{"cpu":"500m","memory":"512Mi"}}}]}}}}`},
 			"shop:checkout@bbbbbbb": {`{"kind":"Deployment","metadata":{"name":"api","namespace":"shop"},"spec":{"replicas":4,"template":{"spec":{"containers":[{"name":"api","resources":{"requests":{"cpu":"500m","memory":"512Mi"}}}]}}}}`},
 		},
@@ -211,6 +219,13 @@ func TestRun_MixedEstimatedRemoteAndFailedApps(t *testing.T) {
 	assert.Equal(t, int64(101), res.CommentID)
 	assert.Contains(t, gh.upsertedBody, "| `shop:checkout` | $400.00 | $480.00 | **+$80.00** | Over budget (107% of $450.00) |")
 	assert.Contains(t, gh.upsertedBody, "`1234567` (base) and `bbbbbbb` (this PR)")
+	req := argo.requests[checkout]
+	require.Len(t, req.Base, 1)
+	require.NotNil(t, req.Base[0].Replicas)
+	assert.Equal(t, 2, *req.Base[0].Replicas, "base is rendered at the merge base, not the base branch's tip")
+	require.Len(t, req.Head, 1)
+	require.NotNil(t, req.Head[0].Replicas)
+	assert.Equal(t, 4, *req.Head[0].Replicas)
 	assert.Contains(t, gh.upsertedBody, "- `eu:web` deploys to another cluster, which this service does not measure.")
 	assert.Contains(t, gh.upsertedBody, "- `shop:multi` uses multiple sources, which PR cost estimation does not support yet.")
 	assert.Contains(t, gh.upsertedBody, "- `shop:legacy` could not be read from Argo CD (the error is in the Action log).")
