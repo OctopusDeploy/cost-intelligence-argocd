@@ -43,9 +43,11 @@ inputs:
 
 outputs:
   monthly-change:
-    description: 'Total estimated monthly cost change in USD across all estimated applications.'
+    description: 'Total estimated monthly cost change in USD across the applications estimated. Covers only the priced part when estimate-status is partial; empty when it is none or skipped.'
+  estimate-status:
+    description: 'How much of the change was priced: complete, partial (some applications or workloads could not be priced), none (nothing could be priced) or skipped (pull request from a fork).'
   apps-estimated:
-    description: 'Number of applications that were estimated.'
+    description: 'Number of applications whose cost change was estimated, fully or in part.'
   comment-id:
     description: 'ID of the pull request comment created or updated (0 when no comment was posted).'
 

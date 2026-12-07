@@ -86,6 +86,7 @@ func TestRun_SkipsForkPRs(t *testing.T) {
 	}, argo, gh)
 	require.NoError(t, err)
 	assert.True(t, res.SkippedFork)
+	assert.Equal(t, StatusSkipped, res.Status)
 	assert.Zero(t, argo.called)
 	assert.Zero(t, gh.upsertCount)
 }
@@ -112,6 +113,7 @@ func TestRun_NoMatchedApps(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, ghExisting.upsertCount)
 	assert.Equal(t, int64(55), res.CommentID)
+	assert.Equal(t, StatusComplete, res.Status)
 	assert.Contains(t, ghExisting.upsertedBody, "No change to CPU or memory requests or replicas")
 }
 
@@ -171,6 +173,7 @@ func TestRun_MixedEstimatedRemoteAndFailedApps(t *testing.T) {
 	assert.Equal(t, 4, res.AppsMatched)
 	assert.Equal(t, 1, res.AppsEstimated)
 	assert.InDelta(t, 80.0, res.MonthlyChange, 1e-9)
+	assert.Equal(t, StatusPartial, res.Status, "three of the four apps could not be estimated")
 	assert.Equal(t, int64(101), res.CommentID)
 	assert.Contains(t, gh.upsertedBody, "| `shop:checkout` | $400.00 | $480.00 | **+$80.00** | Over budget (107% of $450.00) |")
 	assert.Contains(t, gh.upsertedBody, "`1234567` (base) and `bbbbbbb` (this PR)")
@@ -209,4 +212,56 @@ func TestRun_NotesAGPUChangeThatIsNotPriced(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, gh.upsertedBody, "No change to CPU or memory requests or replicas")
 	assert.Contains(t, gh.upsertedBody, "This PR also changes `nvidia.com/gpu` in `shop:checkout`, which is not priced.")
+}
+
+func TestSummarizeEstimates(t *testing.T) {
+	t.Parallel()
+
+	app := models.AppRef{Namespace: "shop", Name: "checkout"}
+	priced := func(change float64) models.WorkloadChange {
+		return models.WorkloadChange{Kind: "Deployment", Name: "api", Change: models.WorkloadChanged, MonthlyChange: new(change)}
+	}
+	unpriced := models.WorkloadChange{Kind: "Deployment", Name: "worker", Change: models.WorkloadChanged}
+
+	tests := []struct {
+		name          string
+		estimates     []AppEstimate
+		skipped       int
+		wantStatus    EstimateStatus
+		wantEstimated int
+		wantTotal     float64
+	}{
+		{name: "nothing changed", estimates: []AppEstimate{{App: app}}, wantStatus: StatusComplete, wantEstimated: 1},
+		{
+			name:       "every workload priced",
+			estimates:  []AppEstimate{{App: app, Cost: models.ChangeCost{MonthlyChange: 80, Workloads: []models.WorkloadChange{priced(80)}}}},
+			wantStatus: StatusComplete, wantEstimated: 1, wantTotal: 80,
+		},
+		{
+			name:       "another application could not be estimated",
+			estimates:  []AppEstimate{{App: app, Cost: models.ChangeCost{MonthlyChange: 80, Workloads: []models.WorkloadChange{priced(80)}}}},
+			skipped:    1,
+			wantStatus: StatusPartial, wantEstimated: 1, wantTotal: 80,
+		},
+		{
+			name:       "some workloads of an application priced",
+			estimates:  []AppEstimate{{App: app, Cost: models.ChangeCost{MonthlyChange: 80, Workloads: []models.WorkloadChange{priced(80), unpriced}}}},
+			wantStatus: StatusPartial, wantEstimated: 1, wantTotal: 80,
+		},
+		{
+			name:       "no workload priced",
+			estimates:  []AppEstimate{{App: app, Cost: models.ChangeCost{Workloads: []models.WorkloadChange{unpriced}}}},
+			wantStatus: StatusNone,
+		},
+		{name: "every application skipped", skipped: 2, wantStatus: StatusNone},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			status, estimated, total := summarizeEstimates(tt.estimates, tt.skipped)
+			assert.Equal(t, tt.wantStatus, status)
+			assert.Equal(t, tt.wantEstimated, estimated)
+			assert.InDelta(t, tt.wantTotal, total, 1e-9)
+		})
+	}
 }

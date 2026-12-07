@@ -35,7 +35,7 @@ func execute(ctx context.Context) error {
 	// on pull_request events from forks, so argocd-token is empty there.
 	if event.IsFork() {
 		log.Printf("Skipping pull request #%d from fork %q", event.Number, event.HeadRepoFullName)
-		return writeOutputs(os.Getenv("GITHUB_OUTPUT"), prcost.Result{SkippedFork: true})
+		return writeOutputs(os.Getenv("GITHUB_OUTPUT"), prcost.Result{SkippedFork: true, Status: prcost.StatusSkipped})
 	}
 
 	argocdURL := envInput("argocd-url")
@@ -123,8 +123,14 @@ func writeOutputs(path string, res prcost.Result) error {
 	}
 	defer func() { _ = f.Close() }()
 
+	// monthly-change is left empty when nothing was priced, so a workflow can't read it as no change.
+	monthly := ""
+	if res.Status == prcost.StatusComplete || res.Status == prcost.StatusPartial {
+		monthly = fmt.Sprintf("%.2f", res.MonthlyChange)
+	}
 	lines := []string{
-		fmt.Sprintf("monthly-change=%.2f", res.MonthlyChange),
+		"monthly-change=" + monthly,
+		"estimate-status=" + string(res.Status),
 		fmt.Sprintf("apps-estimated=%d", res.AppsEstimated),
 		fmt.Sprintf("comment-id=%d", res.CommentID),
 	}

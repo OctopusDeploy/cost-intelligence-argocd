@@ -38,17 +38,37 @@ func TestParseFiguresMode(t *testing.T) {
 func TestWriteOutputs(t *testing.T) {
 	t.Parallel()
 
-	outPath := filepath.Join(t.TempDir(), "outputs")
-	err := writeOutputs(outPath, prcost.Result{
-		MonthlyChange: 83.9,
-		AppsEstimated: 2,
-		CommentID:     1234,
-	})
-	require.NoError(t, err)
-
-	raw, err := os.ReadFile(outPath)
-	require.NoError(t, err)
-	assert.Equal(t, "monthly-change=83.90\napps-estimated=2\ncomment-id=1234\n", string(raw))
+	tests := []struct {
+		name string
+		res  prcost.Result
+		want string
+	}{
+		{
+			name: "complete",
+			res:  prcost.Result{Status: prcost.StatusComplete, MonthlyChange: 83.9, AppsEstimated: 2, CommentID: 1234},
+			want: "monthly-change=83.90\nestimate-status=complete\napps-estimated=2\ncomment-id=1234\n",
+		},
+		{
+			name: "partial",
+			res:  prcost.Result{Status: prcost.StatusPartial, MonthlyChange: 83.9, AppsEstimated: 1, CommentID: 1234},
+			want: "monthly-change=83.90\nestimate-status=partial\napps-estimated=1\ncomment-id=1234\n",
+		},
+		{
+			name: "nothing priced leaves monthly-change empty",
+			res:  prcost.Result{Status: prcost.StatusNone, CommentID: 1234},
+			want: "monthly-change=\nestimate-status=none\napps-estimated=0\ncomment-id=1234\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			outPath := filepath.Join(t.TempDir(), "outputs")
+			require.NoError(t, writeOutputs(outPath, tt.res))
+			raw, err := os.ReadFile(outPath)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, string(raw))
+		})
+	}
 }
 
 func TestExecute_SkipsForkBeforeRequiringSecrets(t *testing.T) {
@@ -77,5 +97,5 @@ func TestExecute_SkipsForkBeforeRequiringSecrets(t *testing.T) {
 	require.NoError(t, execute(context.Background()))
 	raw, err := os.ReadFile(outPath)
 	require.NoError(t, err)
-	assert.Equal(t, "monthly-change=0.00\napps-estimated=0\ncomment-id=0\n", string(raw))
+	assert.Equal(t, "monthly-change=\nestimate-status=skipped\napps-estimated=0\ncomment-id=0\n", string(raw))
 }

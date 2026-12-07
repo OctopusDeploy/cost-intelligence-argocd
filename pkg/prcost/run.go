@@ -30,9 +30,24 @@ type Config struct {
 	Logf    func(format string, args ...any)
 }
 
+// EstimateStatus is how much of a pull request's cost change could be priced.
+type EstimateStatus string
+
+const (
+	// StatusComplete: every changed workload of every matched application was priced, or nothing changed.
+	StatusComplete EstimateStatus = "complete"
+	// StatusPartial: some of the change was priced; the monthly change covers only that part.
+	StatusPartial EstimateStatus = "partial"
+	// StatusNone: none of the change could be priced, so there is no monthly change.
+	StatusNone EstimateStatus = "none"
+	// StatusSkipped: the pull request was not estimated at all, as it comes from a fork.
+	StatusSkipped EstimateStatus = "skipped"
+)
+
 // Result summarizes what Run did.
 type Result struct {
 	SkippedFork   bool
+	Status        EstimateStatus
 	AppsMatched   int
 	AppsEstimated int
 	MonthlyChange float64
@@ -50,7 +65,7 @@ func Run(ctx context.Context, cfg Config, argocd ArgoCD, gh GitHub) (Result, err
 	}
 	if cfg.Event.IsFork() {
 		logf("Skipping pull request #%d from fork %q", cfg.Event.Number, cfg.Event.HeadRepoFullName)
-		return Result{SkippedFork: true}, nil
+		return Result{SkippedFork: true, Status: StatusSkipped}, nil
 	}
 
 	files, err := gh.ListPRFiles(ctx, cfg.Event.RepoFullName, cfg.Event.Number)
@@ -66,7 +81,7 @@ func Run(ctx context.Context, cfg Config, argocd ArgoCD, gh GitHub) (Result, err
 		}
 		if !found {
 			logf("No configured applications matched %d changed file(s); nothing to comment", len(files))
-			return Result{}, nil
+			return Result{Status: StatusComplete}, nil
 		}
 		body := RenderComment(CommentInput{
 			BaseSHA: cfg.Event.BaseSHA,
@@ -77,7 +92,7 @@ func Run(ctx context.Context, cfg Config, argocd ArgoCD, gh GitHub) (Result, err
 		if err != nil {
 			return Result{}, fmt.Errorf("update pull request comment: %w", err)
 		}
-		return Result{CommentID: id, CommentBody: body}, nil
+		return Result{Status: StatusComplete, CommentID: id, CommentBody: body}, nil
 	}
 
 	baseSHA, err := gh.MergeBase(ctx, cfg.Event.RepoFullName, cfg.Event.BaseSHA, cfg.Event.HeadSHA)
@@ -87,7 +102,6 @@ func Run(ctx context.Context, cfg Config, argocd ArgoCD, gh GitHub) (Result, err
 
 	var estimates []AppEstimate
 	var skipped []SkippedApp
-	var totalChange float64
 
 	for _, app := range matched {
 		est, skip := estimateApp(ctx, argocd, app, baseSHA, cfg.Event.HeadSHA, logf)
@@ -96,7 +110,6 @@ func Run(ctx context.Context, cfg Config, argocd ArgoCD, gh GitHub) (Result, err
 			continue
 		}
 		estimates = append(estimates, est)
-		totalChange += est.Cost.MonthlyChange
 	}
 
 	body := RenderComment(CommentInput{
@@ -110,9 +123,11 @@ func Run(ctx context.Context, cfg Config, argocd ArgoCD, gh GitHub) (Result, err
 	if err != nil {
 		return Result{}, fmt.Errorf("post pull request comment: %w", err)
 	}
+	status, appsEstimated, totalChange := summarizeEstimates(estimates, len(skipped))
 	return Result{
+		Status:        status,
 		AppsMatched:   len(matched),
-		AppsEstimated: len(estimates),
+		AppsEstimated: appsEstimated,
 		MonthlyChange: totalChange,
 		CommentID:     id,
 		CommentBody:   body,
@@ -173,4 +188,29 @@ func estimateApp(ctx context.Context, argocd ArgoCD, app models.AppRef, baseSHA,
 		App: app, Cost: cost, Budget: budget,
 		UnpricedChanges: changedUnpricedResources(base.unpriced, head.unpriced),
 	}, nil
+}
+
+// summarizeEstimates returns how much of the change was priced, how many applications have an estimate
+// (fully or in part), and their total monthly change. It uses the comment's own rules, so the outputs
+// agree with the comment: an application with no change has a known change of zero.
+func summarizeEstimates(estimates []AppEstimate, skipped int) (status EstimateStatus, appsEstimated int, total float64) {
+	complete := skipped == 0
+	for _, a := range estimates {
+		ev := evaluateApp(a)
+		if !ev.complete {
+			complete = false
+		}
+		if ev.pricedCount > 0 || (len(a.Cost.Workloads) == 0 && len(a.Cost.Skipped) == 0) {
+			appsEstimated++
+			total += a.Cost.MonthlyChange
+		}
+	}
+	switch {
+	case complete:
+		return StatusComplete, appsEstimated, total
+	case appsEstimated > 0:
+		return StatusPartial, appsEstimated, total
+	default:
+		return StatusNone, 0, 0
+	}
 }
