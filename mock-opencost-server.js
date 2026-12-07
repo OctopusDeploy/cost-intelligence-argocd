@@ -889,6 +889,25 @@ async function costsForQuery(query) {
   return costsFor(namespaceOf(query), query.window);
 }
 
+// isClusterWide reports whether a query asks for every namespace, one entry each, the way OpenCost
+// answers aggregate=namespace without a filter.
+function isClusterWide(query) {
+  return query.aggregate === 'namespace' && !query.filter && query.step !== '1d';
+}
+
+// clusterAllocation answers a cluster-wide query with an entry for every namespace: those with pods in
+// the cluster, or the fixed ones outside it.
+async function clusterAllocation(query) {
+  const pods = await clusterPods('');
+  const namespaces = pods && pods.length > 0 ? [...new Set(pods.map((pod) => pod.namespace))] : Object.keys(mockCosts);
+  const data = {};
+  for (const namespace of namespaces) {
+    const one = { ...query, filter: `namespace:"${namespace}"` };
+    Object.assign(data, handleAllocation(one, await costsFor(namespace, query.window)).data[0]);
+  }
+  return { code: 200, data: [data] };
+}
+
 // route answers one request.
 async function route(req, res) {
   const parsedUrl = url.parse(req.url, true);
@@ -914,7 +933,7 @@ async function route(req, res) {
     res.writeHead(200);
     res.end(JSON.stringify(response));
   } else if (pathname === '/allocation') {
-    const response = handleAllocation(query, await costsForQuery(query));
+    const response = isClusterWide(query) ? await clusterAllocation(query) : handleAllocation(query, await costsForQuery(query));
     res.writeHead(response.code || 200);
     res.end(JSON.stringify(response));
   } else if (pathname === '/allocation/autocomplete') {

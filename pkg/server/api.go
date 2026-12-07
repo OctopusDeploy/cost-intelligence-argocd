@@ -323,6 +323,7 @@ func (s *CostAPIServer) setupRoutes() {
 			r.Use(requireApp)
 			r.Get("/actual", appScoped(s.handleGetActualCost))
 			r.Post("/cloud-estimate", appScoped(s.handlePostCloudEstimate))
+			r.Post("/change-cost", appScoped(s.handlePostChangeCost))
 			r.Get("/trend", appScoped(s.handleGetCostTrend))
 			r.Get("/daily", appScoped(s.handleGetDailyCosts))
 			r.Get("/month", appScoped(s.handleGetMonth))

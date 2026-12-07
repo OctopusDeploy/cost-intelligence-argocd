@@ -32,6 +32,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - A laptop demo: `scripts/demo.sh up` (or `make demo`) creates a local k3d cluster with Argo CD, a mock OpenCost, the published chart and three sample applications, and `scripts/demo.sh down` removes it. Every cost in it is made up. See [Try it on a laptop](docs/demo.md).
 - Steps to install OpenCost on a cluster that doesn't have it, with or without Prometheus, at the address the chart expects. See [Install OpenCost first](docs/installation.md#install-opencost-first).
 - A monthly budget per application. Set the `cost-intelligence.octopus.com/monthly-budget` annotation on an Application to a plain number of dollars, and its Cost Intelligence tab compares the projected monthly cost with it, turns amber above 75% and red above 90%, and shows a banner once the cost is over.
+- `POST /api/cost-analysis/<app>/change-cost` estimates what a proposed change to an application's workloads will cost a month, before it is merged. It takes the workloads the manifests render at a base and a head revision, and prices the change in requests and replicas at what OpenCost charged on this cluster over the last day: the workload's own rate, else its namespace's or the cluster's average. It stores nothing. A GitHub Action that posts the estimate on a pull request will use it.
 
 ### Fixed
 
