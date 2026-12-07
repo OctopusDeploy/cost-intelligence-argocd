@@ -2,6 +2,7 @@ package prcost
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/OctopusDeploy/cost-intelligence-argocd/pkg/models"
@@ -134,11 +135,23 @@ func Run(ctx context.Context, cfg Config, argocd ArgoCD, gh GitHub) (Result, err
 	}, nil
 }
 
+// seeLog ends the reason for a failure whose error stays out of the comment: errors can carry the
+// Argo CD URL, internal addresses or text from the manifests, and the Action log already has them.
+const seeLog = " (the error is in the Action log)"
+
+// parseFailureReason is the comment's reason for manifests that could not be parsed.
+func parseFailureReason(err error) string {
+	if errors.Is(err, errWorkloadRef) {
+		return "has a Rollout that uses spec.workloadRef, which PR cost estimation does not support yet"
+	}
+	return "its rendered manifests could not be parsed" + seeLog
+}
+
 func estimateApp(ctx context.Context, argocd ArgoCD, app models.AppRef, baseSHA, headSHA string, logf func(string, ...any)) (AppEstimate, *SkippedApp) {
 	info, err := argocd.GetApplication(ctx, app)
 	if err != nil {
 		logf("Skipping %s: failed to read Application: %v", app, err)
-		return AppEstimate{}, &SkippedApp{App: app, Reason: "could not be read from Argo CD: " + inlineCode(err.Error())}
+		return AppEstimate{}, &SkippedApp{App: app, Reason: "could not be read from Argo CD" + seeLog}
 	}
 	if info.MultiSource {
 		return AppEstimate{}, &SkippedApp{App: app, Reason: "uses multiple sources, which PR cost estimation does not support yet"}
@@ -147,23 +160,23 @@ func estimateApp(ctx context.Context, argocd ArgoCD, app models.AppRef, baseSHA,
 	baseManifests, err := argocd.GetManifests(ctx, app, baseSHA)
 	if err != nil {
 		logf("Skipping %s: failed to render base manifests: %v", app, err)
-		return AppEstimate{}, &SkippedApp{App: app, Reason: "its rendered manifests could not be read: " + inlineCode(err.Error())}
+		return AppEstimate{}, &SkippedApp{App: app, Reason: "its rendered manifests could not be read" + seeLog}
 	}
 	headManifests, err := argocd.GetManifests(ctx, app, headSHA)
 	if err != nil {
 		logf("Skipping %s: failed to render head manifests: %v", app, err)
-		return AppEstimate{}, &SkippedApp{App: app, Reason: "its rendered manifests could not be read: " + inlineCode(err.Error())}
+		return AppEstimate{}, &SkippedApp{App: app, Reason: "its rendered manifests could not be read" + seeLog}
 	}
 
 	base, err := extractManifests(baseManifests, info.DestinationNamespace)
 	if err != nil {
 		logf("Skipping %s: failed to parse base manifests: %v", app, err)
-		return AppEstimate{}, &SkippedApp{App: app, Reason: "its rendered manifests could not be parsed: " + inlineCode(err.Error())}
+		return AppEstimate{}, &SkippedApp{App: app, Reason: parseFailureReason(err)}
 	}
 	head, err := extractManifests(headManifests, info.DestinationNamespace)
 	if err != nil {
 		logf("Skipping %s: failed to parse head manifests: %v", app, err)
-		return AppEstimate{}, &SkippedApp{App: app, Reason: "its rendered manifests could not be parsed: " + inlineCode(err.Error())}
+		return AppEstimate{}, &SkippedApp{App: app, Reason: parseFailureReason(err)}
 	}
 
 	cost, err := argocd.EstimateChange(ctx, app, info.Project, models.ChangeRequest{
@@ -172,7 +185,7 @@ func estimateApp(ctx context.Context, argocd ArgoCD, app models.AppRef, baseSHA,
 	})
 	if err != nil {
 		logf("Skipping %s: failed to estimate change cost: %v", app, err)
-		return AppEstimate{}, &SkippedApp{App: app, Reason: "its cost change could not be estimated: " + inlineCode(err.Error())}
+		return AppEstimate{}, &SkippedApp{App: app, Reason: "its cost change could not be estimated" + seeLog}
 	}
 	if cost.NotEstimated != "" {
 		return AppEstimate{}, &SkippedApp{App: app, Reason: cost.NotEstimated}

@@ -3,6 +3,7 @@ package prcost
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -89,6 +90,9 @@ type scaleTargetRef struct {
 // workloads expected by POST /{app}/change-cost. Workloads targeted by a HorizontalPodAutoscaler or a
 // KEDA ScaledObject in the same manifest set are marked Autoscaled, normalizing omitted namespaces to
 // defaultNamespace.
+// errWorkloadRef is returned for an Argo Rollout that takes its pod template from another workload.
+var errWorkloadRef = errors.New("uses spec.workloadRef, which is not supported yet")
+
 func ExtractWorkloads(manifests []string, defaultNamespace string) ([]models.WorkloadSpec, error) {
 	ex, err := extractManifests(manifests, defaultNamespace)
 	if err != nil {
@@ -150,7 +154,7 @@ func extractManifests(manifests []string, defaultNamespace string) (extracted, e
 		}
 
 		if kindLower == "rollout" && obj.Spec.WorkloadRef != nil && obj.Spec.Template == nil {
-			return extracted{}, fmt.Errorf("rollout %q uses spec.workloadRef, which is not supported yet", hdr.Metadata.Name)
+			return extracted{}, fmt.Errorf("rollout %q: %w", hdr.Metadata.Name, errWorkloadRef)
 		}
 
 		tmpl := obj.Spec.Template

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,11 +14,13 @@ import (
 )
 
 type fakeArgoCD struct {
-	apps      map[models.AppRef]ApplicationInfo
-	appErr    map[models.AppRef]error
-	manifests map[string][]string // key: app + "@" + rev
-	costs     map[models.AppRef]models.ChangeCost
-	called    int
+	apps        map[models.AppRef]ApplicationInfo
+	appErr      map[models.AppRef]error
+	manifests   map[string][]string // key: app + "@" + rev
+	manifestErr map[string]error    // key: app + "@" + rev
+	costs       map[models.AppRef]models.ChangeCost
+	estimateErr map[models.AppRef]error
+	called      int
 }
 
 func (f *fakeArgoCD) GetApplication(_ context.Context, app models.AppRef) (ApplicationInfo, error) {
@@ -29,10 +32,17 @@ func (f *fakeArgoCD) GetApplication(_ context.Context, app models.AppRef) (Appli
 }
 
 func (f *fakeArgoCD) GetManifests(_ context.Context, app models.AppRef, revision string) ([]string, error) {
-	return f.manifests[app.String()+"@"+revision], nil
+	key := app.String() + "@" + revision
+	if err := f.manifestErr[key]; err != nil {
+		return nil, err
+	}
+	return f.manifests[key], nil
 }
 
 func (f *fakeArgoCD) EstimateChange(_ context.Context, app models.AppRef, _ string, _ models.ChangeRequest) (models.ChangeCost, error) {
+	if err := f.estimateErr[app]; err != nil {
+		return models.ChangeCost{}, err
+	}
 	return f.costs[app], nil
 }
 
@@ -179,7 +189,7 @@ func TestRun_MixedEstimatedRemoteAndFailedApps(t *testing.T) {
 	assert.Contains(t, gh.upsertedBody, "`1234567` (base) and `bbbbbbb` (this PR)")
 	assert.Contains(t, gh.upsertedBody, "- `eu:web` deploys to another cluster, which this service does not measure.")
 	assert.Contains(t, gh.upsertedBody, "- `shop:multi` uses multiple sources, which PR cost estimation does not support yet.")
-	assert.Contains(t, gh.upsertedBody, "- `shop:legacy` could not be read from Argo CD: `HTTP 404: app not found`.")
+	assert.Contains(t, gh.upsertedBody, "- `shop:legacy` could not be read from Argo CD (the error is in the Action log).")
 }
 
 func TestRun_NotesAGPUChangeThatIsNotPriced(t *testing.T) {
@@ -264,4 +274,64 @@ func TestSummarizeEstimates(t *testing.T) {
 			assert.InDelta(t, tt.wantTotal, total, 1e-9)
 		})
 	}
+}
+
+func TestRun_FailureReasonsKeepErrorsInTheLog(t *testing.T) {
+	t.Parallel()
+
+	unread := models.AppRef{Namespace: "shop", Name: "unread"}
+	unrendered := models.AppRef{Namespace: "shop", Name: "unrendered"}
+	unpriced := models.AppRef{Namespace: "shop", Name: "unpriced"}
+	rollout := models.AppRef{Namespace: "shop", Name: "rollout"}
+	const internalURL = "https://argocd.internal.example:8443"
+	transportErr := func(path string) error {
+		return fmt.Errorf("Get %q: dial tcp 10.0.0.7:8443: connect: connection refused", internalURL+path)
+	}
+	workloadRef := `{"apiVersion":"argoproj.io/v1alpha1","kind":"Rollout","metadata":{"name":"[x](https://example.com)"},
+		"spec":{"workloadRef":{"apiVersion":"apps/v1","kind":"Deployment","name":"web"}}}`
+
+	argo := &fakeArgoCD{
+		apps: map[models.AppRef]ApplicationInfo{
+			unrendered: {Project: "commerce", DestinationNamespace: "shop"},
+			unpriced:   {Project: "commerce", DestinationNamespace: "shop"},
+			rollout:    {Project: "commerce", DestinationNamespace: "shop"},
+		},
+		appErr:      map[models.AppRef]error{unread: transportErr("/api/v1/applications/unread")},
+		manifestErr: map[string]error{"shop:unrendered@aaaaaaa": transportErr("/api/v1/applications/unrendered/manifests")},
+		manifests: map[string][]string{
+			"shop:rollout@aaaaaaa": {workloadRef},
+			"shop:rollout@bbbbbbb": {workloadRef},
+		},
+		estimateErr: map[models.AppRef]error{unpriced: transportErr("/extensions/cost-intel/api/cost-analysis/unpriced/change-cost")},
+	}
+	gh := &fakeGitHub{files: []string{"apps/values.yaml"}}
+	var logs strings.Builder
+	_, err := Run(context.Background(), Config{
+		Event: PullRequestEvent{
+			RepoFullName: "acme/gitops", Number: 10, BaseSHA: "aaaaaaa", HeadSHA: "bbbbbbb",
+			BaseRepoFullName: "acme/gitops", HeadRepoFullName: "acme/gitops",
+		},
+		Apps: []AppMapping{
+			{App: unread, Patterns: []string{"apps/**"}},
+			{App: unrendered, Patterns: []string{"apps/**"}},
+			{App: unpriced, Patterns: []string{"apps/**"}},
+			{App: rollout, Patterns: []string{"apps/**"}},
+		},
+		Figures: FiguresFull,
+		Logf:    func(format string, args ...any) { fmt.Fprintf(&logs, format+"\n", args...) },
+	}, argo, gh)
+	require.NoError(t, err)
+
+	assert.NotContains(t, gh.upsertedBody, "argocd.internal.example")
+	assert.NotContains(t, gh.upsertedBody, "10.0.0.7")
+	assert.NotContains(t, gh.upsertedBody, "https://example.com")
+	assert.Contains(t, gh.upsertedBody, "- `shop:unread` could not be read from Argo CD (the error is in the Action log).")
+	assert.Contains(t, gh.upsertedBody, "- `shop:unrendered` its rendered manifests could not be read (the error is in the Action log).")
+	assert.Contains(t, gh.upsertedBody, "- `shop:unpriced` its cost change could not be estimated (the error is in the Action log).")
+	assert.Contains(t, gh.upsertedBody, "- `shop:rollout` has a Rollout that uses spec.workloadRef, which PR cost estimation does not support yet.")
+
+	// The full errors stay in the Action log for whoever runs the workflow.
+	assert.Contains(t, logs.String(), internalURL+"/api/v1/applications/unread")
+	assert.Contains(t, logs.String(), internalURL+"/api/v1/applications/unrendered/manifests")
+	assert.Contains(t, logs.String(), internalURL+"/extensions/cost-intel/api/cost-analysis/unpriced/change-cost")
 }
