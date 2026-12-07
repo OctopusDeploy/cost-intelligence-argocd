@@ -3,6 +3,7 @@ package prcost
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -73,6 +74,9 @@ func RenderComment(in CommentInput) string {
 		total += a.Cost.MonthlyChange
 	}
 
+	// A resource that is not priced, such as a GPU, changed in some application, with or without a row.
+	unpricedChange := slices.ContainsFunc(in.Apps, func(a AppEstimate) bool { return len(a.UnpricedChanges) > 0 })
+
 	var b strings.Builder
 	b.WriteString(CommentMarker)
 	b.WriteString("\n### Cost of this pull request\n\n")
@@ -83,6 +87,8 @@ func RenderComment(in CommentInput) string {
 			b.WriteString("Could not estimate the cost of this pull request.\n\n")
 		case len(in.Skipped) > 0:
 			b.WriteString("No cost change detected in the estimated applications; other applications could not be estimated.\n\n")
+		case unpricedChange:
+			b.WriteString("No change to CPU or memory requests or replicas.\n\n")
 		default:
 			b.WriteString("No change to CPU or memory requests or replicas, so no change in cost is expected.\n\n")
 		}
@@ -92,18 +98,20 @@ func RenderComment(in CommentInput) string {
 			noun = "applications"
 		}
 		var totalPricedWorkloads int
-		allComplete := true
+		allWorkloadsComplete := true
 		for _, a := range priced {
 			totalPricedWorkloads += a.pricedCount
-			if !a.complete {
-				allComplete = false
+			if !allWorkloadsPriced(a.Cost) {
+				allWorkloadsComplete = false
 			}
 		}
 		switch {
 		case totalPricedWorkloads == 0:
 			fmt.Fprintf(&b, "Could not price the changed workloads across %d %s.\n\n", len(priced), noun)
-		case !allComplete:
+		case !allWorkloadsComplete:
 			fmt.Fprintf(&b, "**%s a month** (partial — some workloads could not be priced) across %d %s.\n\n", formatSignedMoney(total), len(priced), noun)
+		case unpricedChange:
+			fmt.Fprintf(&b, "**%s a month** (partial — resources such as GPUs are not priced) across %d %s.\n\n", formatSignedMoney(total), len(priced), noun)
 		default:
 			fmt.Fprintf(&b, "**%s a month** across %d %s.\n\n", formatSignedMoney(total), len(priced), noun)
 		}

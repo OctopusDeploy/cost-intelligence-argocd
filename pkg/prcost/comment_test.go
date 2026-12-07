@@ -259,7 +259,8 @@ func TestRenderComment_NotesResourcesThatAreNotPriced(t *testing.T) {
 			UnpricedChanges: []string{"amd.com/gpu", "nvidia.com/gpu"},
 		}},
 	})
-	assert.Contains(t, body, "No change to CPU or memory requests or replicas, so no change in cost is expected.")
+	assert.Contains(t, body, "No change to CPU or memory requests or replicas.\n")
+	assert.NotContains(t, body, "no change in cost is expected")
 	assert.Contains(t, body, "> [!NOTE]\n> This PR also changes `amd.com/gpu`, `nvidia.com/gpu` in `shop:checkout`, which is not priced.\n")
 }
 
@@ -281,9 +282,48 @@ func TestRenderComment_UnpricedResourceMakesTheEstimatePartial(t *testing.T) {
 			},
 		}},
 	})
+	assert.Contains(t, body, "**+$80.00 a month** (partial — resources such as GPUs are not priced) across 1 application.")
 	assert.Contains(t, body, "| `shop:checkout` | $500.00 | — | **+$80.00** (partial) |")
 	assert.NotContains(t, body, "Within budget")
 	assert.NotContains(t, body, "$580.00")
+}
+
+func TestRenderComment_UnpricedResourceInAnotherAppMakesTheTotalPartial(t *testing.T) {
+	t.Parallel()
+
+	// web changes only a GPU, so it has no row, but the total still leaves its cost out.
+	body := RenderComment(CommentInput{
+		BaseSHA: "1111111",
+		HeadSHA: "2222222",
+		Figures: FiguresFull,
+		Apps: []AppEstimate{
+			{
+				App: models.AppRef{Namespace: "shop", Name: "checkout"},
+				Cost: models.ChangeCost{
+					MonthlyChange: 80,
+					Workloads:     []models.WorkloadChange{{Kind: "Deployment", Name: "api", Change: models.WorkloadChanged, MonthlyChange: new(80.0)}},
+				},
+			},
+			{App: models.AppRef{Namespace: "shop", Name: "web"}, UnpricedChanges: []string{"nvidia.com/gpu"}},
+		},
+	})
+	assert.Contains(t, body, "**+$80.00 a month** (partial — resources such as GPUs are not priced) across 1 application.")
+}
+
+func TestRenderComment_UnpricedResourceNameIsCode(t *testing.T) {
+	t.Parallel()
+
+	// Resource names are keys of the head manifests, which the pull request author writes.
+	body := RenderComment(CommentInput{
+		BaseSHA: "1111111",
+		HeadSHA: "2222222",
+		Apps: []AppEstimate{{
+			App:             models.AppRef{Namespace: "shop", Name: "checkout"},
+			UnpricedChanges: []string{"x`[y](https://example.com) @org/team"},
+		}},
+	})
+	// One code span, its backtick replaced, so neither the link nor the mention renders.
+	assert.Contains(t, body, "This PR also changes `x'[y](https://example.com) @org/team` in `shop:checkout`")
 }
 
 func TestRenderComment_SkippedWorkloadReasonIsCode(t *testing.T) {

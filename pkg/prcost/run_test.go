@@ -250,7 +250,7 @@ func TestRun_NotesAGPUChangeThatIsNotPriced(t *testing.T) {
 	}
 	gh := &fakeGitHub{files: []string{"apps/checkout/values.yaml"}}
 
-	_, err := Run(context.Background(), Config{
+	res, err := Run(context.Background(), Config{
 		Event: PullRequestEvent{
 			RepoFullName: "acme/gitops", Number: 9, BaseSHA: "aaaaaaa", HeadSHA: "bbbbbbb",
 			BaseRepoFullName: "acme/gitops", HeadRepoFullName: "acme/gitops",
@@ -259,7 +259,9 @@ func TestRun_NotesAGPUChangeThatIsNotPriced(t *testing.T) {
 		Figures: FiguresFull,
 	}, argo, gh)
 	require.NoError(t, err)
-	assert.Contains(t, gh.upsertedBody, "No change to CPU or memory requests or replicas")
+	assert.Contains(t, gh.upsertedBody, "No change to CPU or memory requests or replicas.\n")
+	assert.NotContains(t, gh.upsertedBody, "no change in cost is expected")
+	assert.Equal(t, StatusNone, res.Status)
 	assert.Contains(t, gh.upsertedBody, "This PR also changes `nvidia.com/gpu` in `shop:checkout`, which is not priced.")
 }
 
