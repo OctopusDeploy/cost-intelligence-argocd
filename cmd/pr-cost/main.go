@@ -23,11 +23,25 @@ func main() {
 }
 
 func execute(ctx context.Context) error {
+	eventPath := os.Getenv("GITHUB_EVENT_PATH")
+	if eventPath == "" {
+		return errors.New("GITHUB_EVENT_PATH is not set")
+	}
+	event, err := prcost.ParsePullRequestEvent(eventPath)
+	if err != nil {
+		return err
+	}
+	// Check for fork pull requests before requiring secrets: GitHub withholds repository secrets
+	// on pull_request events from forks, so argocd-token is empty there.
+	if event.IsFork() {
+		log.Printf("Skipping pull request #%d from fork %q", event.Number, event.HeadRepoFullName)
+		return writeOutputs(os.Getenv("GITHUB_OUTPUT"), prcost.Result{SkippedFork: true})
+	}
+
 	argocdURL := envInput("argocd-url")
 	argocdToken := envInput("argocd-token")
 	appsRaw := envInput("apps")
 	githubToken := cmp.Or(envInput("github-token"), os.Getenv("GITHUB_TOKEN"))
-	eventPath := os.Getenv("GITHUB_EVENT_PATH")
 
 	if argocdURL == "" {
 		return errors.New("missing required input: argocd-url")
@@ -37,9 +51,6 @@ func execute(ctx context.Context) error {
 	}
 	if githubToken == "" {
 		return errors.New("missing required input: github-token")
-	}
-	if eventPath == "" {
-		return errors.New("GITHUB_EVENT_PATH is not set")
 	}
 
 	figures, err := parseFiguresMode(envInput("figures"))
@@ -53,10 +64,6 @@ func execute(ctx context.Context) error {
 	apps, err := prcost.ParseApps(appsRaw, envInput("argocd-namespace"))
 	if err != nil {
 		return fmt.Errorf("invalid apps input: %w", err)
-	}
-	event, err := prcost.ParsePullRequestEvent(eventPath)
-	if err != nil {
-		return err
 	}
 
 	argo := prcost.NewArgoCDClient(argocdURL, argocdToken, envInput("extension-path"), insecure)

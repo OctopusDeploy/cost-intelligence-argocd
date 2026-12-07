@@ -1,6 +1,7 @@
 package prcost
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -22,20 +23,28 @@ var supportedKinds = map[string]bool{
 	"cronjob":     true,
 }
 
-type manifestObject struct {
+type manifestHeader struct {
 	Kind     string `json:"kind"`
 	Metadata struct {
 		Name      string `json:"name"`
 		Namespace string `json:"namespace"`
 	} `json:"metadata"`
-	Spec manifestSpec `json:"spec"`
 }
 
-type manifestSpec struct {
-	Replicas       *int             `json:"replicas"`
-	Template       *podTemplateSpec `json:"template"`
-	JobTemplate    *jobTemplateSpec `json:"jobTemplate"`
-	ScaleTargetRef *scaleTargetRef  `json:"scaleTargetRef"`
+type hpaManifest struct {
+	Spec struct {
+		ScaleTargetRef *scaleTargetRef `json:"scaleTargetRef"`
+	} `json:"spec"`
+}
+
+type workloadManifest struct {
+	Spec workloadSpec `json:"spec"`
+}
+
+type workloadSpec struct {
+	Replicas    *int             `json:"replicas"`
+	Template    *podTemplateSpec `json:"template"`
+	JobTemplate *jobTemplateSpec `json:"jobTemplate"`
 }
 
 type jobTemplateSpec struct {
@@ -53,7 +62,8 @@ type podTemplateSpec struct {
 type manifestContainer struct {
 	Name      string `json:"name"`
 	Resources struct {
-		Requests map[string]string `json:"requests"`
+		Requests map[string]resource.Quantity `json:"requests"`
+		Limits   map[string]resource.Quantity `json:"limits"`
 	} `json:"resources"`
 }
 
@@ -64,8 +74,8 @@ type scaleTargetRef struct {
 
 // ExtractWorkloads parses Argo CD's rendered manifests (JSON or YAML strings) into the pod-owning
 // workloads expected by POST /{app}/change-cost. Workloads targeted by a HorizontalPodAutoscaler in
-// the same manifest set are marked Autoscaled.
-func ExtractWorkloads(manifests []string) ([]models.WorkloadSpec, error) {
+// the same manifest set are marked Autoscaled, normalizing omitted namespaces to defaultNamespace.
+func ExtractWorkloads(manifests []string, defaultNamespace string) ([]models.WorkloadSpec, error) {
 	var workloads []models.WorkloadSpec
 	autoscaled := map[string]bool{}
 
@@ -73,19 +83,35 @@ func ExtractWorkloads(manifests []string) ([]models.WorkloadSpec, error) {
 		if strings.TrimSpace(raw) == "" {
 			continue
 		}
-		var obj manifestObject
-		if err := unmarshalManifest(raw, &obj); err != nil {
+		jsonBytes, err := toJSON(raw)
+		if err != nil {
 			return nil, fmt.Errorf("manifest %d: %w", i, err)
 		}
-		kindLower := strings.ToLower(obj.Kind)
+		// Decode only kind and metadata first so custom resources with unrelated spec shapes
+		// (e.g. a non-integer spec.replicas) are ignored instead of failing extraction.
+		var hdr manifestHeader
+		if err := json.Unmarshal(jsonBytes, &hdr); err != nil {
+			return nil, fmt.Errorf("manifest %d: %w", i, err)
+		}
+		kindLower := strings.ToLower(hdr.Kind)
 		if kindLower == "horizontalpodautoscaler" {
-			if obj.Spec.ScaleTargetRef != nil && obj.Spec.ScaleTargetRef.Kind != "" && obj.Spec.ScaleTargetRef.Name != "" {
-				autoscaled[hpaKey(obj.Spec.ScaleTargetRef.Kind, obj.Metadata.Namespace, obj.Spec.ScaleTargetRef.Name)] = true
+			var hpa hpaManifest
+			if err := json.Unmarshal(jsonBytes, &hpa); err != nil {
+				return nil, fmt.Errorf("manifest %d (%s %q): %w", i, hdr.Kind, hdr.Metadata.Name, err)
+			}
+			if hpa.Spec.ScaleTargetRef != nil && hpa.Spec.ScaleTargetRef.Kind != "" && hpa.Spec.ScaleTargetRef.Name != "" {
+				ns := cmp.Or(hdr.Metadata.Namespace, defaultNamespace)
+				autoscaled[hpaKey(hpa.Spec.ScaleTargetRef.Kind, ns, hpa.Spec.ScaleTargetRef.Name)] = true
 			}
 			continue
 		}
-		if !supportedKinds[kindLower] || obj.Metadata.Name == "" {
+		if !supportedKinds[kindLower] || hdr.Metadata.Name == "" {
 			continue
+		}
+
+		var obj workloadManifest
+		if err := json.Unmarshal(jsonBytes, &obj); err != nil {
+			return nil, fmt.Errorf("manifest %d (%s %q): %w", i, hdr.Kind, hdr.Metadata.Name, err)
 		}
 
 		tmpl := obj.Spec.Template
@@ -96,13 +122,9 @@ func ExtractWorkloads(manifests []string) ([]models.WorkloadSpec, error) {
 		if tmpl != nil {
 			containers = make([]models.ContainerSpec, 0, len(tmpl.Spec.Containers))
 			for _, c := range tmpl.Spec.Containers {
-				req, err := parseRequests(obj.Kind, obj.Metadata.Name, c)
-				if err != nil {
-					return nil, err
-				}
 				containers = append(containers, models.ContainerSpec{
 					Name:     c.Name,
-					Requests: req,
+					Requests: effectiveRequests(c),
 				})
 			}
 		}
@@ -114,9 +136,9 @@ func ExtractWorkloads(manifests []string) ([]models.WorkloadSpec, error) {
 		}
 
 		workloads = append(workloads, models.WorkloadSpec{
-			Kind:       obj.Kind,
-			Name:       obj.Metadata.Name,
-			Namespace:  obj.Metadata.Namespace,
+			Kind:       hdr.Kind,
+			Name:       hdr.Metadata.Name,
+			Namespace:  hdr.Metadata.Namespace,
 			Replicas:   replicas,
 			Containers: containers,
 		})
@@ -124,38 +146,38 @@ func ExtractWorkloads(manifests []string) ([]models.WorkloadSpec, error) {
 
 	for i := range workloads {
 		w := &workloads[i]
-		if autoscaled[hpaKey(w.Kind, w.Namespace, w.Name)] {
+		ns := cmp.Or(w.Namespace, defaultNamespace)
+		if autoscaled[hpaKey(w.Kind, ns, w.Name)] {
 			w.Autoscaled = true
 		}
 	}
 	return workloads, nil
 }
 
-func unmarshalManifest(raw string, out *manifestObject) error {
+func toJSON(raw string) ([]byte, error) {
 	trimmed := strings.TrimSpace(raw)
 	if strings.HasPrefix(trimmed, "{") {
-		return json.Unmarshal([]byte(trimmed), out)
+		return []byte(trimmed), nil
 	}
-	return yaml.Unmarshal([]byte(trimmed), out)
+	return yaml.YAMLToJSON([]byte(trimmed))
 }
 
-func parseRequests(kind, workloadName string, c manifestContainer) (models.Resources, error) {
+// effectiveRequests returns a container's CPU and memory requests, defaulting an omitted request to
+// its corresponding limit the way Kubernetes admission defaulting does, while preserving an explicit
+// zero request.
+func effectiveRequests(c manifestContainer) models.Resources {
 	var res models.Resources
-	if cpuStr := strings.TrimSpace(c.Resources.Requests["cpu"]); cpuStr != "" {
-		q, err := resource.ParseQuantity(cpuStr)
-		if err != nil {
-			return models.Resources{}, fmt.Errorf("%s %q container %q: invalid cpu request %q: %w", kind, workloadName, c.Name, cpuStr, err)
-		}
+	if q, ok := c.Resources.Requests["cpu"]; ok {
+		res.CPUCores = q.AsApproximateFloat64()
+	} else if q, ok := c.Resources.Limits["cpu"]; ok {
 		res.CPUCores = q.AsApproximateFloat64()
 	}
-	if memStr := strings.TrimSpace(c.Resources.Requests["memory"]); memStr != "" {
-		q, err := resource.ParseQuantity(memStr)
-		if err != nil {
-			return models.Resources{}, fmt.Errorf("%s %q container %q: invalid memory request %q: %w", kind, workloadName, c.Name, memStr, err)
-		}
+	if q, ok := c.Resources.Requests["memory"]; ok {
+		res.MemoryBytes = float64(q.Value())
+	} else if q, ok := c.Resources.Limits["memory"]; ok {
 		res.MemoryBytes = float64(q.Value())
 	}
-	return res, nil
+	return res
 }
 
 func hpaKey(kind, namespace, name string) string {

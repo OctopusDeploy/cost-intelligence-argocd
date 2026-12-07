@@ -26,8 +26,9 @@ const (
 
 // ApplicationInfo holds the fields the Action needs from Argo CD's Application API.
 type ApplicationInfo struct {
-	Project     string
-	Annotations map[string]string
+	Project              string
+	DestinationNamespace string
+	Annotations          map[string]string
 }
 
 // ArgoCDClient talks to Argo CD's REST API and the Cost Intelligence extension proxy.
@@ -70,15 +71,19 @@ func (c *ArgoCDClient) GetApplication(ctx context.Context, app models.AppRef) (A
 			Annotations map[string]string `json:"annotations"`
 		} `json:"metadata"`
 		Spec struct {
-			Project string `json:"project"`
+			Project     string `json:"project"`
+			Destination struct {
+				Namespace string `json:"namespace"`
+			} `json:"destination"`
 		} `json:"spec"`
 	}
 	if err := c.doJSON(ctx, http.MethodGet, endpoint, nil, nil, maxAPIRespBytes, &payload); err != nil {
 		return ApplicationInfo{}, err
 	}
 	return ApplicationInfo{
-		Project:     cmp.Or(payload.Spec.Project, "default"),
-		Annotations: payload.Metadata.Annotations,
+		Project:              cmp.Or(payload.Spec.Project, "default"),
+		DestinationNamespace: payload.Spec.Destination.Namespace,
+		Annotations:          payload.Metadata.Annotations,
 	}, nil
 }
 

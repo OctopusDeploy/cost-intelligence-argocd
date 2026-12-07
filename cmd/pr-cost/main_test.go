@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -48,4 +49,33 @@ func TestWriteOutputs(t *testing.T) {
 	raw, err := os.ReadFile(outPath)
 	require.NoError(t, err)
 	assert.Equal(t, "monthly-change=83.90\napps-estimated=2\ncomment-id=1234\n", string(raw))
+}
+
+func TestExecute_SkipsForkBeforeRequiringSecrets(t *testing.T) {
+	dir := t.TempDir()
+	eventPath := filepath.Join(dir, "event.json")
+	require.NoError(t, os.WriteFile(eventPath, []byte(`{
+		"repository": {"full_name": "acme/gitops"},
+		"pull_request": {
+			"number": 55,
+			"base": {"sha": "aaaaaaa", "repo": {"full_name": "acme/gitops"}},
+			"head": {"sha": "bbbbbbb", "repo": {"full_name": "fork/gitops"}}
+		}
+	}`), 0o600))
+	outPath := filepath.Join(dir, "output")
+
+	t.Setenv("GITHUB_EVENT_PATH", eventPath)
+	t.Setenv("GITHUB_OUTPUT", outPath)
+	t.Setenv("INPUT_ARGOCD-URL", "")
+	t.Setenv("INPUT_ARGOCD_URL", "")
+	t.Setenv("INPUT_ARGOCD-TOKEN", "")
+	t.Setenv("INPUT_ARGOCD_TOKEN", "")
+	t.Setenv("INPUT_GITHUB-TOKEN", "")
+	t.Setenv("INPUT_GITHUB_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "")
+
+	require.NoError(t, execute(context.Background()))
+	raw, err := os.ReadFile(outPath)
+	require.NoError(t, err)
+	assert.Equal(t, "monthly-change=0.00\napps-estimated=0\ncomment-id=0\n", string(raw))
 }

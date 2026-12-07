@@ -17,6 +17,7 @@ type ArgoCD interface {
 // GitHub is the subset of GitHubClient used by Run.
 type GitHub interface {
 	ListPRFiles(ctx context.Context, repo string, prNumber int) ([]string, error)
+	MergeBase(ctx context.Context, repo, baseSHA, headSHA string) (string, error)
 	FindComment(ctx context.Context, repo string, prNumber int) (int64, bool, error)
 	UpsertComment(ctx context.Context, repo string, prNumber int, body string) (int64, error)
 }
@@ -79,12 +80,17 @@ func Run(ctx context.Context, cfg Config, argocd ArgoCD, gh GitHub) (Result, err
 		return Result{CommentID: id, CommentBody: body}, nil
 	}
 
+	baseSHA, err := gh.MergeBase(ctx, cfg.Event.RepoFullName, cfg.Event.BaseSHA, cfg.Event.HeadSHA)
+	if err != nil {
+		return Result{}, fmt.Errorf("resolve pull request merge base: %w", err)
+	}
+
 	var estimates []AppEstimate
 	var skipped []SkippedApp
 	var totalChange float64
 
 	for _, app := range matched {
-		est, skip := estimateApp(ctx, argocd, app, cfg.Event.BaseSHA, cfg.Event.HeadSHA, logf)
+		est, skip := estimateApp(ctx, argocd, app, baseSHA, cfg.Event.HeadSHA, logf)
 		if skip != nil {
 			skipped = append(skipped, *skip)
 			continue
@@ -94,7 +100,7 @@ func Run(ctx context.Context, cfg Config, argocd ArgoCD, gh GitHub) (Result, err
 	}
 
 	body := RenderComment(CommentInput{
-		BaseSHA: cfg.Event.BaseSHA,
+		BaseSHA: baseSHA,
 		HeadSHA: cfg.Event.HeadSHA,
 		Figures: cfg.Figures,
 		Apps:    estimates,
@@ -131,12 +137,12 @@ func estimateApp(ctx context.Context, argocd ArgoCD, app models.AppRef, baseSHA,
 		return AppEstimate{}, &SkippedApp{App: app, Reason: "its rendered manifests could not be read: " + inlineCode(err.Error())}
 	}
 
-	baseWorkloads, err := ExtractWorkloads(baseManifests)
+	baseWorkloads, err := ExtractWorkloads(baseManifests, info.DestinationNamespace)
 	if err != nil {
 		logf("Skipping %s: failed to parse base manifests: %v", app, err)
 		return AppEstimate{}, &SkippedApp{App: app, Reason: "its rendered manifests could not be parsed: " + inlineCode(err.Error())}
 	}
-	headWorkloads, err := ExtractWorkloads(headManifests)
+	headWorkloads, err := ExtractWorkloads(headManifests, info.DestinationNamespace)
 	if err != nil {
 		logf("Skipping %s: failed to parse head manifests: %v", app, err)
 		return AppEstimate{}, &SkippedApp{App: app, Reason: "its rendered manifests could not be parsed: " + inlineCode(err.Error())}

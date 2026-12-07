@@ -37,6 +37,7 @@ func (f *fakeArgoCD) EstimateChange(_ context.Context, app models.AppRef, _ stri
 
 type fakeGitHub struct {
 	files        []string
+	mergeBaseSHA string
 	existingID   int64
 	upsertedBody string
 	upsertCount  int
@@ -44,6 +45,13 @@ type fakeGitHub struct {
 
 func (f *fakeGitHub) ListPRFiles(_ context.Context, _ string, _ int) ([]string, error) {
 	return f.files, nil
+}
+
+func (f *fakeGitHub) MergeBase(_ context.Context, _, baseSHA, _ string) (string, error) {
+	if f.mergeBaseSHA != "" {
+		return f.mergeBaseSHA, nil
+	}
+	return baseSHA, nil
 }
 
 func (f *fakeGitHub) FindComment(_ context.Context, _ string, _ int) (int64, bool, error) {
@@ -122,7 +130,7 @@ func TestRun_MixedEstimatedRemoteAndFailedApps(t *testing.T) {
 			broken: errors.New("HTTP 404: app not found"),
 		},
 		manifests: map[string][]string{
-			"shop:checkout@aaaaaaa": {`{"kind":"Deployment","metadata":{"name":"api","namespace":"shop"},"spec":{"replicas":2,"template":{"spec":{"containers":[{"name":"api","resources":{"requests":{"cpu":"500m","memory":"512Mi"}}}]}}}}`},
+			"shop:checkout@1234567": {`{"kind":"Deployment","metadata":{"name":"api","namespace":"shop"},"spec":{"replicas":2,"template":{"spec":{"containers":[{"name":"api","resources":{"requests":{"cpu":"500m","memory":"512Mi"}}}]}}}}`},
 			"shop:checkout@bbbbbbb": {`{"kind":"Deployment","metadata":{"name":"api","namespace":"shop"},"spec":{"replicas":4,"template":{"spec":{"containers":[{"name":"api","resources":{"requests":{"cpu":"500m","memory":"512Mi"}}}]}}}}`},
 		},
 		costs: map[models.AppRef]models.ChangeCost{
@@ -141,7 +149,7 @@ func TestRun_MixedEstimatedRemoteAndFailedApps(t *testing.T) {
 			},
 		},
 	}
-	gh := &fakeGitHub{files: []string{"apps/all/values.yaml"}}
+	gh := &fakeGitHub{files: []string{"apps/all/values.yaml"}, mergeBaseSHA: "1234567"}
 
 	res, err := Run(context.Background(), Config{
 		Event: PullRequestEvent{
@@ -161,6 +169,7 @@ func TestRun_MixedEstimatedRemoteAndFailedApps(t *testing.T) {
 	assert.InDelta(t, 80.0, res.MonthlyChange, 1e-9)
 	assert.Equal(t, int64(101), res.CommentID)
 	assert.Contains(t, gh.upsertedBody, "| `shop:checkout` | $400.00 | $480.00 | **+$80.00** | Over budget (107% of $450.00) |")
+	assert.Contains(t, gh.upsertedBody, "`1234567` (base) and `bbbbbbb` (this PR)")
 	assert.Contains(t, gh.upsertedBody, "- `eu:web` deploys to another cluster, which this service does not measure.")
 	assert.Contains(t, gh.upsertedBody, "- `shop:legacy` could not be read from Argo CD: `HTTP 404: app not found`.")
 }

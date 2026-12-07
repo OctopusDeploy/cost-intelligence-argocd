@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	defaultGitHubAPIURL = "https://api.github.com"
-	maxGitHubPages      = 30
+	defaultGitHubAPIURL  = "https://api.github.com"
+	defaultCommentAuthor = "github-actions[bot]"
+	maxGitHubPages       = 30
 )
 
 // PullRequestEvent holds the fields the Action reads from GITHUB_EVENT_PATH.
@@ -106,13 +107,15 @@ func NewGitHubClient(apiURL, token string) *GitHubClient {
 	}
 }
 
-// ListPRFiles returns the list of file paths modified in a pull request.
+// ListPRFiles returns the list of file paths modified in a pull request, including both the new
+// and previous paths for renamed files so removed workloads are still matched.
 func (c *GitHubClient) ListPRFiles(ctx context.Context, repo string, prNumber int) ([]string, error) {
 	var files []string
 	for page := 1; page <= maxGitHubPages; page++ {
 		endpoint := fmt.Sprintf("%s/repos/%s/pulls/%d/files?per_page=100&page=%d", c.apiURL, repo, prNumber, page)
 		var batch []struct {
-			Filename string `json:"filename"`
+			Filename         string `json:"filename"`
+			PreviousFilename string `json:"previous_filename"`
 		}
 		if err := c.doJSON(ctx, http.MethodGet, endpoint, nil, &batch); err != nil {
 			return nil, err
@@ -120,6 +123,9 @@ func (c *GitHubClient) ListPRFiles(ctx context.Context, repo string, prNumber in
 		for _, f := range batch {
 			if f.Filename != "" {
 				files = append(files, f.Filename)
+			}
+			if f.PreviousFilename != "" && f.PreviousFilename != f.Filename {
+				files = append(files, f.PreviousFilename)
 			}
 		}
 		if len(batch) < 100 {
@@ -129,19 +135,61 @@ func (c *GitHubClient) ListPRFiles(ctx context.Context, repo string, prNumber in
 	return files, nil
 }
 
-// FindComment returns the ID of an existing PR comment containing CommentMarker, or (0, false, nil).
+// MergeBase resolves the common ancestor commit SHA between baseSHA and headSHA so base manifests
+// reflect the PR's actual diff rather than unrelated commits on the target branch.
+func (c *GitHubClient) MergeBase(ctx context.Context, repo, baseSHA, headSHA string) (string, error) {
+	endpoint := fmt.Sprintf("%s/repos/%s/compare/%s...%s", c.apiURL, repo, baseSHA, headSHA)
+	var resp struct {
+		MergeBaseCommit struct {
+			SHA string `json:"sha"`
+		} `json:"merge_base_commit"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, endpoint, nil, &resp); err != nil {
+		return "", err
+	}
+	if resp.MergeBaseCommit.SHA == "" {
+		return baseSHA, nil
+	}
+	return resp.MergeBaseCommit.SHA, nil
+}
+
+// commentAuthor resolves the login that owns comments created with c.token. GitHub Actions'
+// installation token (GITHUB_TOKEN) gets HTTP 403 on /user and posts as github-actions[bot].
+func (c *GitHubClient) commentAuthor(ctx context.Context) (string, error) {
+	var user struct {
+		Login string `json:"login"`
+	}
+	status, err := c.doJSONWithStatus(ctx, http.MethodGet, c.apiURL+"/user", nil, &user)
+	if err != nil {
+		if status == http.StatusForbidden {
+			return defaultCommentAuthor, nil
+		}
+		return "", err
+	}
+	return cmp.Or(user.Login, defaultCommentAuthor), nil
+}
+
+// FindComment returns the ID of an existing PR comment authored by this Action's token identity
+// containing CommentMarker, or (0, false, nil).
 func (c *GitHubClient) FindComment(ctx context.Context, repo string, prNumber int) (int64, bool, error) {
+	author, err := c.commentAuthor(ctx)
+	if err != nil {
+		return 0, false, err
+	}
 	for page := 1; page <= maxGitHubPages; page++ {
 		endpoint := fmt.Sprintf("%s/repos/%s/issues/%d/comments?per_page=100&page=%d", c.apiURL, repo, prNumber, page)
 		var batch []struct {
 			ID   int64  `json:"id"`
 			Body string `json:"body"`
+			User struct {
+				Login string `json:"login"`
+			} `json:"user"`
 		}
 		if err := c.doJSON(ctx, http.MethodGet, endpoint, nil, &batch); err != nil {
 			return 0, false, err
 		}
 		for _, comment := range batch {
-			if strings.Contains(comment.Body, CommentMarker) {
+			if strings.EqualFold(comment.User.Login, author) && strings.Contains(comment.Body, CommentMarker) {
 				return comment.ID, true, nil
 			}
 		}
@@ -179,17 +227,22 @@ func (c *GitHubClient) UpsertComment(ctx context.Context, repo string, prNumber 
 }
 
 func (c *GitHubClient) doJSON(ctx context.Context, method, endpoint string, body, dst any) error {
+	_, err := c.doJSONWithStatus(ctx, method, endpoint, body, dst)
+	return err
+}
+
+func (c *GitHubClient) doJSONWithStatus(ctx context.Context, method, endpoint string, body, dst any) (int, error) {
 	var bodyReader io.Reader = http.NoBody
 	if body != nil {
 		encoded, err := json.Marshal(body)
 		if err != nil {
-			return fmt.Errorf("encode GitHub request: %w", err)
+			return 0, fmt.Errorf("encode GitHub request: %w", err)
 		}
 		bodyReader = bytes.NewReader(encoded)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, bodyReader)
 	if err != nil {
-		return fmt.Errorf("create GitHub request: %w", err)
+		return 0, fmt.Errorf("create GitHub request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -200,24 +253,24 @@ func (c *GitHubClient) doJSON(ctx context.Context, method, endpoint string, body
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIRespBytes+1))
 	if err != nil {
-		return fmt.Errorf("read GitHub response: %w", err)
+		return resp.StatusCode, fmt.Errorf("read GitHub response: %w", err)
 	}
 	if int64(len(raw)) > maxAPIRespBytes {
-		return fmt.Errorf("GitHub response exceeded %d bytes", maxAPIRespBytes)
+		return resp.StatusCode, fmt.Errorf("GitHub response exceeded %d bytes", maxAPIRespBytes)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("GitHub HTTP %d: %s", resp.StatusCode, extractAPIError(raw))
+		return resp.StatusCode, fmt.Errorf("GitHub HTTP %d: %s", resp.StatusCode, extractAPIError(raw))
 	}
 	if dst != nil {
 		if err := json.Unmarshal(raw, dst); err != nil {
-			return fmt.Errorf("decode GitHub response: %w", err)
+			return resp.StatusCode, fmt.Errorf("decode GitHub response: %w", err)
 		}
 	}
-	return nil
+	return resp.StatusCode, nil
 }

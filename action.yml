@@ -47,4 +47,4 @@ outputs:
 
 runs:
   using: 'docker'
-  image: 'action/Dockerfile'
+  image: 'Dockerfile.pr-cost'

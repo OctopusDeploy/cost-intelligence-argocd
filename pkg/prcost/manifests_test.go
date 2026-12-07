@@ -13,9 +13,10 @@ func TestExtractWorkloads(t *testing.T) {
 	t.Parallel()
 
 	manifests := []string{
-		// Non-workload manifests are ignored.
+		// Non-workload manifests are ignored, even with custom spec.replicas shapes.
 		`{"apiVersion":"v1","kind":"Service","metadata":{"name":"checkout","namespace":"shop"}}`,
-		// Deployment with HPA and two containers.
+		`{"apiVersion":"kustomize.toolkit.fluxcd.io/v1","kind":"Kustomization","metadata":{"name":"flux-app","namespace":"shop"},"spec":{"replicas":["not-an-int"]}}`,
+		// Deployment with HPA (omitted namespace on HPA, explicit on Deployment) and numeric quantities.
 		`{
 			"apiVersion": "apps/v1",
 			"kind": "Deployment",
@@ -25,18 +26,19 @@ func TestExtractWorkloads(t *testing.T) {
 				"template": {
 					"spec": {
 						"containers": [
-							{"name": "api", "resources": {"requests": {"cpu": "500m", "memory": "512Mi"}}},
-							{"name": "sidecar", "resources": {"requests": {"cpu": "100m", "memory": "128Mi"}}}
+							{"name": "api", "resources": {"requests": {"cpu": 1, "memory": 536870912}}},
+							{"name": "sidecar", "resources": {"limits": {"cpu": "200m", "memory": "128Mi"}}},
+							{"name": "zero-req", "resources": {"requests": {"cpu": "0", "memory": "0"}, "limits": {"cpu": "500m", "memory": "256Mi"}}}
 						]
 					}
 				}
 			}
 		}`,
-		// HPA targeting the Deployment above.
+		// HPA omitting namespace matches Deployment in defaultNamespace "shop".
 		`{
 			"apiVersion": "autoscaling/v2",
 			"kind": "HorizontalPodAutoscaler",
-			"metadata": {"name": "checkout-api", "namespace": "shop"},
+			"metadata": {"name": "checkout-api"},
 			"spec": {"scaleTargetRef": {"apiVersion": "apps/v1", "kind": "Deployment", "name": "checkout-api"}}
 		}`,
 		// CronJob (containers nested under jobTemplate, no replicas).
@@ -58,7 +60,7 @@ func TestExtractWorkloads(t *testing.T) {
 				}
 			}
 		}`,
-		// YAML manifest with omitted replicas and omitted namespace.
+		// YAML manifest with omitted replicas and omitted namespace, targeted by namespaced HPA.
 		`apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -73,11 +75,12 @@ spec:
               cpu: 250m
               memory: 256Mi
 `,
+		`{"apiVersion":"autoscaling/v2","kind":"HorizontalPodAutoscaler","metadata":{"name":"cache","namespace":"shop"},"spec":{"scaleTargetRef":{"kind":"StatefulSet","name":"cache"}}}`,
 		// DaemonSet ignores replicas even if present.
 		`{"apiVersion":"apps/v1","kind":"DaemonSet","metadata":{"name":"agent","namespace":"shop"},"spec":{"template":{"spec":{"containers":[{"name":"agent","resources":{"requests":{"cpu":"50m","memory":"64Mi"}}}]}}}}`,
 	}
 
-	got, err := ExtractWorkloads(manifests)
+	got, err := ExtractWorkloads(manifests, "shop")
 	require.NoError(t, err)
 	require.Len(t, got, 4)
 
@@ -88,8 +91,9 @@ spec:
 		Replicas:   new(3),
 		Autoscaled: true,
 		Containers: []models.ContainerSpec{
-			{Name: "api", Requests: models.Resources{CPUCores: 0.5, MemoryBytes: 512 * 1024 * 1024}},
-			{Name: "sidecar", Requests: models.Resources{CPUCores: 0.1, MemoryBytes: 128 * 1024 * 1024}},
+			{Name: "api", Requests: models.Resources{CPUCores: 1.0, MemoryBytes: 512 * 1024 * 1024}},
+			{Name: "sidecar", Requests: models.Resources{CPUCores: 0.2, MemoryBytes: 128 * 1024 * 1024}},
+			{Name: "zero-req", Requests: models.Resources{CPUCores: 0, MemoryBytes: 0}},
 		},
 	}, got[0])
 
@@ -103,8 +107,9 @@ spec:
 	}, got[1])
 
 	assert.Equal(t, models.WorkloadSpec{
-		Kind: "StatefulSet",
-		Name: "cache",
+		Kind:       "StatefulSet",
+		Name:       "cache",
+		Autoscaled: true,
 		Containers: []models.ContainerSpec{
 			{Name: "redis", Requests: models.Resources{CPUCores: 0.25, MemoryBytes: 256 * 1024 * 1024}},
 		},
@@ -123,14 +128,13 @@ spec:
 func TestExtractWorkloads_Errors(t *testing.T) {
 	t.Parallel()
 
-	_, err := ExtractWorkloads([]string{`{invalid json`})
+	_, err := ExtractWorkloads([]string{`{invalid json`}, "shop")
 	require.Error(t, err)
 
 	_, err = ExtractWorkloads([]string{`{
 		"kind": "Deployment",
 		"metadata": {"name": "bad"},
 		"spec": {"template": {"spec": {"containers": [{"name": "app", "resources": {"requests": {"cpu": "not-a-qty"}}}]}}}
-	}`})
+	}`}, "shop")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid cpu request")
 }

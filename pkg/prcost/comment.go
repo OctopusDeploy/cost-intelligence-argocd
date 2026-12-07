@@ -70,7 +70,11 @@ func RenderComment(in CommentInput) string {
 	b.WriteString("\n### Cost of this pull request\n\n")
 
 	if len(priced) == 0 {
-		b.WriteString("No change to resource requests or replicas, so no change in cost is expected.\n\n")
+		if len(in.Apps) == 0 && len(in.Skipped) > 0 {
+			b.WriteString("Could not estimate the cost of this pull request.\n\n")
+		} else {
+			b.WriteString("No change to resource requests or replicas, so no change in cost is expected.\n\n")
+		}
 	} else {
 		noun := "application"
 		if len(priced) > 1 {
@@ -142,18 +146,13 @@ func RenderComment(in CommentInput) string {
 
 func evaluateApp(a AppEstimate) evaluatedApp {
 	ev := evaluatedApp{AppEstimate: a}
-	switch {
-	case a.Cost.CurrentMonthly != nil:
+	if a.Cost.CurrentMonthly != nil {
 		after := math.Max(0, *a.Cost.CurrentMonthly+a.Cost.MonthlyChange)
 		ev.after = &after
-	case a.Cost.Scope != models.ScopeNamespace:
-		// Brand-new application (no stored record yet): after this PR is its estimated change.
-		after := math.Max(0, a.Cost.MonthlyChange)
-		ev.after = &after
-	}
-	if a.Budget != nil && ev.after != nil {
-		st := EvaluateBudget(*ev.after, *a.Budget)
-		ev.budget = &st
+		if a.Budget != nil {
+			st := EvaluateBudget(after, *a.Budget)
+			ev.budget = &st
+		}
 	}
 	return ev
 }
@@ -162,10 +161,7 @@ func nowCell(a evaluatedApp) string {
 	if a.Cost.CurrentMonthly != nil {
 		return formatMoney(*a.Cost.CurrentMonthly)
 	}
-	if a.Cost.Scope == models.ScopeNamespace {
-		return "—"
-	}
-	return "New"
+	return "—"
 }
 
 func afterCell(a evaluatedApp) string {

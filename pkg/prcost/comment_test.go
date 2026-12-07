@@ -92,7 +92,20 @@ func TestRenderComment_NoChangesAndNewWorkloads(t *testing.T) {
 	})
 	assert.Contains(t, empty, "No change to resource requests or replicas, so no change in cost is expected.")
 
-	newApp := RenderComment(CommentInput{
+	// When every matched app failed, do not claim "No change in cost is expected".
+	allFailed := RenderComment(CommentInput{
+		BaseSHA: "1111111",
+		HeadSHA: "2222222",
+		Figures: FiguresFull,
+		Skipped: []SkippedApp{
+			{App: models.AppRef{Namespace: "shop", Name: "legacy"}, Reason: "could not be read from Argo CD: `HTTP 404`"},
+		},
+	})
+	assert.Contains(t, allFailed, "Could not estimate the cost of this pull request.")
+	assert.NotContains(t, allFailed, "No change to resource requests or replicas")
+
+	// When CurrentMonthly is nil (no stored baseline), keep Now, After, and Budget unknown ("—").
+	noBaseline := RenderComment(CommentInput{
 		BaseSHA: "1111111",
 		HeadSHA: "2222222",
 		Figures: FiguresFull,
@@ -117,13 +130,14 @@ func TestRenderComment_NoChangesAndNewWorkloads(t *testing.T) {
 			},
 		},
 	})
-	assert.Contains(t, newApp, "| `team-b:reports` | New | $80.00 | **+$80.00** | Above 75% of budget (80% of $100.00) |")
-	assert.Contains(t, newApp, "> [!WARNING]\n> After this PR `team-b:reports` is at 80% of its $100.00 monthly budget.")
-	assert.Contains(t, newApp, "New: 1 replica, 500m CPU, 1Gi")
-	assert.Contains(t, newApp, "+$80.00 ²")
-	assert.Contains(t, newApp, "Not priced ³")
-	assert.Contains(t, newApp, "² No measured cost yet, nor any other pod in its namespace")
-	assert.Contains(t, newApp, "³ Not priced:")
+	assert.Contains(t, noBaseline, "| `team-b:reports` | — | — | **+$80.00** | — |")
+	assert.NotContains(t, noBaseline, "[!WARNING]")
+	assert.NotContains(t, noBaseline, "[!CAUTION]")
+	assert.Contains(t, noBaseline, "New: 1 replica, 500m CPU, 1Gi")
+	assert.Contains(t, noBaseline, "+$80.00 ²")
+	assert.Contains(t, noBaseline, "Not priced ³")
+	assert.Contains(t, noBaseline, "² No measured cost yet, nor any other pod in its namespace")
+	assert.Contains(t, noBaseline, "³ Not priced:")
 }
 
 func TestFormatMoney(t *testing.T) {
