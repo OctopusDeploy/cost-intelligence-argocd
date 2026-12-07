@@ -90,7 +90,8 @@ func TestRenderComment_NoChangesAndNewWorkloads(t *testing.T) {
 			{App: models.AppRef{Namespace: "shop", Name: "checkout"}, Cost: models.ChangeCost{}},
 		},
 	})
-	assert.Contains(t, empty, "No change to resource requests or replicas, so no change in cost is expected.")
+	assert.Contains(t, empty, "No change to CPU or memory requests or replicas, so no change in cost is expected.")
+	assert.Contains(t, empty, "GPUs and other extended resources are not priced.")
 
 	// When every matched app failed, do not claim "No change in cost is expected".
 	allFailed := RenderComment(CommentInput{
@@ -102,7 +103,7 @@ func TestRenderComment_NoChangesAndNewWorkloads(t *testing.T) {
 		},
 	})
 	assert.Contains(t, allFailed, "Could not estimate the cost of this pull request.")
-	assert.NotContains(t, allFailed, "No change to resource requests or replicas")
+	assert.NotContains(t, allFailed, "No change to CPU or memory requests or replicas")
 
 	// When one matched app had no changes and another failed, qualify the headline accurately.
 	mixedEmptyAndFailed := RenderComment(CommentInput{
@@ -244,4 +245,20 @@ func TestRenderComment_TruncatesLargeDetailsWithinGitHubLimit(t *testing.T) {
 	assert.LessOrEqual(t, len(out), 65536)
 	assert.Contains(t, out, "more workload changes omitted to stay within GitHub's comment size limit")
 	assert.Contains(t, out, "| `shop:checkout` | $500.00 | $5,500.00 | **+$5,000.00** | — |")
+}
+
+func TestRenderComment_NotesResourcesThatAreNotPriced(t *testing.T) {
+	t.Parallel()
+
+	body := RenderComment(CommentInput{
+		BaseSHA: "1111111",
+		HeadSHA: "2222222",
+		Figures: FiguresFull,
+		Apps: []AppEstimate{{
+			App:             models.AppRef{Namespace: "shop", Name: "checkout"},
+			UnpricedChanges: []string{"amd.com/gpu", "nvidia.com/gpu"},
+		}},
+	})
+	assert.Contains(t, body, "No change to CPU or memory requests or replicas, so no change in cost is expected.")
+	assert.Contains(t, body, "> [!NOTE]\n> This PR also changes `amd.com/gpu`, `nvidia.com/gpu` in `shop:checkout`, which is not priced.\n")
 }

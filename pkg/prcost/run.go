@@ -140,20 +140,20 @@ func estimateApp(ctx context.Context, argocd ArgoCD, app models.AppRef, baseSHA,
 		return AppEstimate{}, &SkippedApp{App: app, Reason: "its rendered manifests could not be read: " + inlineCode(err.Error())}
 	}
 
-	baseWorkloads, err := ExtractWorkloads(baseManifests, info.DestinationNamespace)
+	base, err := extractManifests(baseManifests, info.DestinationNamespace)
 	if err != nil {
 		logf("Skipping %s: failed to parse base manifests: %v", app, err)
 		return AppEstimate{}, &SkippedApp{App: app, Reason: "its rendered manifests could not be parsed: " + inlineCode(err.Error())}
 	}
-	headWorkloads, err := ExtractWorkloads(headManifests, info.DestinationNamespace)
+	head, err := extractManifests(headManifests, info.DestinationNamespace)
 	if err != nil {
 		logf("Skipping %s: failed to parse head manifests: %v", app, err)
 		return AppEstimate{}, &SkippedApp{App: app, Reason: "its rendered manifests could not be parsed: " + inlineCode(err.Error())}
 	}
 
 	cost, err := argocd.EstimateChange(ctx, app, info.Project, models.ChangeRequest{
-		Base: baseWorkloads,
-		Head: headWorkloads,
+		Base: base.workloads,
+		Head: head.workloads,
 	})
 	if err != nil {
 		logf("Skipping %s: failed to estimate change cost: %v", app, err)
@@ -169,5 +169,8 @@ func estimateApp(ctx context.Context, argocd ArgoCD, app models.AppRef, baseSHA,
 			budget = &amount
 		}
 	}
-	return AppEstimate{App: app, Cost: cost, Budget: budget}, nil
+	return AppEstimate{
+		App: app, Cost: cost, Budget: budget,
+		UnpricedChanges: changedUnpricedResources(base.unpriced, head.unpriced),
+	}, nil
 }

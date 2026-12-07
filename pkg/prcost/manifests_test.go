@@ -153,3 +153,31 @@ func TestExtractWorkloads_Errors(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "workloadRef")
 }
+
+func TestChangedUnpricedResources(t *testing.T) {
+	t.Parallel()
+
+	pod := func(resources string) string {
+		return `{"kind":"Deployment","metadata":{"name":"api"},"spec":{"template":{"spec":{"containers":[{"name":"api","resources":` + resources + `}]}}}}`
+	}
+	tests := []struct {
+		name       string
+		base, head string
+		want       []string
+	}{
+		{"GPU limit added", pod(`{"requests":{"cpu":"1"}}`), pod(`{"requests":{"cpu":"1"},"limits":{"nvidia.com/gpu":1}}`), []string{"nvidia.com/gpu"}},
+		{"GPU request changed", pod(`{"requests":{"nvidia.com/gpu":"1"}}`), pod(`{"requests":{"nvidia.com/gpu":"2"}}`), []string{"nvidia.com/gpu"}},
+		{"same quantity written another way", pod(`{"limits":{"ephemeral-storage":"1Gi"}}`), pod(`{"limits":{"ephemeral-storage":"1024Mi"}}`), nil},
+		{"only CPU and memory change", pod(`{"requests":{"cpu":"1","memory":"1Gi"}}`), pod(`{"requests":{"cpu":"2","memory":"2Gi"}}`), nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			base, err := extractManifests([]string{tt.base}, "shop")
+			require.NoError(t, err)
+			head, err := extractManifests([]string{tt.head}, "shop")
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, changedUnpricedResources(base.unpriced, head.unpriced))
+		})
+	}
+}

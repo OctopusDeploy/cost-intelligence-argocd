@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -88,8 +90,27 @@ type scaleTargetRef struct {
 // KEDA ScaledObject in the same manifest set are marked Autoscaled, normalizing omitted namespaces to
 // defaultNamespace.
 func ExtractWorkloads(manifests []string, defaultNamespace string) ([]models.WorkloadSpec, error) {
+	ex, err := extractManifests(manifests, defaultNamespace)
+	if err != nil {
+		return nil, err
+	}
+	return ex.workloads, nil
+}
+
+// extracted is what one revision's manifests render: the workloads the change-cost API prices, and
+// the resources it does not price (everything but CPU and memory, such as nvidia.com/gpu).
+type extracted struct {
+	workloads []models.WorkloadSpec
+	// unpriced maps workload, container, requests or limits, and resource (NUL-separated, as container
+	// and resource names may contain a slash) to the quantity in its canonical form, so 1Gi and 1024Mi
+	// compare equal.
+	unpriced map[string]string
+}
+
+func extractManifests(manifests []string, defaultNamespace string) (extracted, error) {
 	var workloads []models.WorkloadSpec
 	autoscaled := map[string]bool{}
+	unpriced := map[string]string{}
 
 	for i, raw := range manifests {
 		if strings.TrimSpace(raw) == "" {
@@ -97,19 +118,19 @@ func ExtractWorkloads(manifests []string, defaultNamespace string) ([]models.Wor
 		}
 		jsonBytes, err := toJSON(raw)
 		if err != nil {
-			return nil, fmt.Errorf("manifest %d: %w", i, err)
+			return extracted{}, fmt.Errorf("manifest %d: %w", i, err)
 		}
 		// Decode only kind and metadata first so custom resources with unrelated spec shapes
 		// (e.g. a non-integer spec.replicas) are ignored instead of failing extraction.
 		var hdr manifestHeader
 		if err := json.Unmarshal(jsonBytes, &hdr); err != nil {
-			return nil, fmt.Errorf("manifest %d: %w", i, err)
+			return extracted{}, fmt.Errorf("manifest %d: %w", i, err)
 		}
 		kindLower := strings.ToLower(hdr.Kind)
 		if defaultKind, ok := scalerDefaultKind(hdr); ok {
 			var scaler scalerManifest
 			if err := json.Unmarshal(jsonBytes, &scaler); err != nil {
-				return nil, fmt.Errorf("manifest %d (%s %q): %w", i, hdr.Kind, hdr.Metadata.Name, err)
+				return extracted{}, fmt.Errorf("manifest %d (%s %q): %w", i, hdr.Kind, hdr.Metadata.Name, err)
 			}
 			if ref := scaler.Spec.ScaleTargetRef; ref != nil && ref.Name != "" {
 				if kind := cmp.Or(ref.Kind, defaultKind); kind != "" {
@@ -125,11 +146,11 @@ func ExtractWorkloads(manifests []string, defaultNamespace string) ([]models.Wor
 
 		var obj workloadManifest
 		if err := json.Unmarshal(jsonBytes, &obj); err != nil {
-			return nil, fmt.Errorf("manifest %d (%s %q): %w", i, hdr.Kind, hdr.Metadata.Name, err)
+			return extracted{}, fmt.Errorf("manifest %d (%s %q): %w", i, hdr.Kind, hdr.Metadata.Name, err)
 		}
 
 		if kindLower == "rollout" && obj.Spec.WorkloadRef != nil && obj.Spec.Template == nil {
-			return nil, fmt.Errorf("rollout %q uses spec.workloadRef, which is not supported yet", hdr.Metadata.Name)
+			return extracted{}, fmt.Errorf("rollout %q uses spec.workloadRef, which is not supported yet", hdr.Metadata.Name)
 		}
 
 		tmpl := obj.Spec.Template
@@ -138,6 +159,10 @@ func ExtractWorkloads(manifests []string, defaultNamespace string) ([]models.Wor
 		}
 		var containers []models.ContainerSpec
 		if tmpl != nil {
+			workloadKey := hpaKey(hdr.Kind, cmp.Or(hdr.Metadata.Namespace, defaultNamespace), hdr.Metadata.Name)
+			for _, c := range append(slices.Clone(tmpl.Spec.InitContainers), tmpl.Spec.Containers...) {
+				recordUnpriced(unpriced, workloadKey+"/"+c.Name, c)
+			}
 			containers = make([]models.ContainerSpec, 0, len(tmpl.Spec.Containers)+len(tmpl.Spec.InitContainers))
 			for _, c := range tmpl.Spec.InitContainers {
 				// Native Kubernetes sidecars (restartPolicy: Always) run for the pod's full lifetime;
@@ -179,7 +204,41 @@ func ExtractWorkloads(manifests []string, defaultNamespace string) ([]models.Wor
 			w.Autoscaled = true
 		}
 	}
-	return workloads, nil
+	return extracted{workloads: workloads, unpriced: unpriced}, nil
+}
+
+// recordUnpriced adds a container's requests and limits of every resource other than CPU and memory.
+func recordUnpriced(into map[string]string, containerKey string, c manifestContainer) {
+	for section, list := range map[string]map[string]resource.Quantity{"requests": c.Resources.Requests, "limits": c.Resources.Limits} {
+		for name, q := range list {
+			if name == "cpu" || name == "memory" {
+				continue
+			}
+			into[containerKey+"\x00"+section+"\x00"+name] = q.String()
+		}
+	}
+}
+
+// changedUnpricedResources returns the names of the unpriced resources whose requests or limits
+// differ between base and head, sorted, or nil when none do.
+func changedUnpricedResources(base, head map[string]string) []string {
+	changed := map[string]bool{}
+	for _, m := range []struct{ a, b map[string]string }{{base, head}, {head, base}} {
+		for key, q := range m.a {
+			if other, ok := m.b[key]; !ok || other != q {
+				changed[resourceName(key)] = true
+			}
+		}
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(changed))
+}
+
+// resourceName is the resource a key of extracted.unpriced is about: its last NUL-separated part.
+func resourceName(key string) string {
+	return key[strings.LastIndexByte(key, 0)+1:]
 }
 
 // scalerDefaultKind reports whether a manifest is an autoscaler that scales the workload named in its

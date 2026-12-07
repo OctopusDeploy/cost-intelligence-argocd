@@ -30,6 +30,9 @@ type AppEstimate struct {
 	App    models.AppRef
 	Cost   models.ChangeCost
 	Budget *float64 // nil when no valid monthly-budget annotation is set on the Application
+	// UnpricedChanges are the resources other than CPU and memory, such as nvidia.com/gpu, whose
+	// requests or limits differ between base and head. They are not priced.
+	UnpricedChanges []string
 }
 
 // SkippedApp is an application touched by the pull request that could not be estimated.
@@ -81,7 +84,7 @@ func RenderComment(in CommentInput) string {
 		case len(in.Skipped) > 0:
 			b.WriteString("No cost change detected in the estimated applications; other applications could not be estimated.\n\n")
 		default:
-			b.WriteString("No change to resource requests or replicas, so no change in cost is expected.\n\n")
+			b.WriteString("No change to CPU or memory requests or replicas, so no change in cost is expected.\n\n")
 		}
 	} else {
 		noun := "application"
@@ -139,6 +142,7 @@ func RenderComment(in CommentInput) string {
 	}
 
 	var suffix strings.Builder
+	suffix.WriteString(unpricedNotes(in.Apps))
 	if len(in.Skipped) > 0 {
 		suffix.WriteString("Not estimated:\n\n")
 		for _, s := range in.Skipped {
@@ -149,7 +153,7 @@ func RenderComment(in CommentInput) string {
 	fmt.Fprintf(&suffix,
 		"<sub>Estimated by Cost Intelligence for Argo CD from the manifests Argo CD renders at `%s` (base) and `%s` (this PR), "+
 			"priced at what this cluster paid per CPU and GB-hour over the last day. Billed at the larger of request and use, as OpenCost does. "+
-			"Measured cost after the sync can differ.</sub>\n",
+			"GPUs and other extended resources are not priced. Measured cost after the sync can differ.</sub>\n",
 		shortSHA(in.BaseSHA), shortSHA(in.HeadSHA),
 	)
 
@@ -158,6 +162,24 @@ func RenderComment(in CommentInput) string {
 		b.WriteString(renderDetails(priced, budget))
 	}
 	b.WriteString(suffix.String())
+	return b.String()
+}
+
+// unpricedNotes notes, for each application, the changed resources that are not priced, such as GPUs,
+// so that "no change in cost" is not read as covering them.
+func unpricedNotes(apps []AppEstimate) string {
+	var b strings.Builder
+	for _, a := range apps {
+		if len(a.UnpricedChanges) == 0 {
+			continue
+		}
+		names := make([]string, 0, len(a.UnpricedChanges))
+		for _, r := range a.UnpricedChanges {
+			names = append(names, inlineCode(r))
+		}
+		fmt.Fprintf(&b, "> [!NOTE]\n> This PR also changes %s in `%s`, which is not priced.\n\n",
+			strings.Join(names, ", "), sanitizeInline(a.App.String()))
+	}
 	return b.String()
 }
 

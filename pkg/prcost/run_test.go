@@ -3,6 +3,7 @@ package prcost
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -111,7 +112,7 @@ func TestRun_NoMatchedApps(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, ghExisting.upsertCount)
 	assert.Equal(t, int64(55), res.CommentID)
-	assert.Contains(t, ghExisting.upsertedBody, "No change to resource requests or replicas")
+	assert.Contains(t, ghExisting.upsertedBody, "No change to CPU or memory requests or replicas")
 }
 
 func TestRun_MixedEstimatedRemoteAndFailedApps(t *testing.T) {
@@ -176,4 +177,36 @@ func TestRun_MixedEstimatedRemoteAndFailedApps(t *testing.T) {
 	assert.Contains(t, gh.upsertedBody, "- `eu:web` deploys to another cluster, which this service does not measure.")
 	assert.Contains(t, gh.upsertedBody, "- `shop:multi` uses multiple sources, which PR cost estimation does not support yet.")
 	assert.Contains(t, gh.upsertedBody, "- `shop:legacy` could not be read from Argo CD: `HTTP 404: app not found`.")
+}
+
+func TestRun_NotesAGPUChangeThatIsNotPriced(t *testing.T) {
+	t.Parallel()
+
+	checkout := models.AppRef{Namespace: "shop", Name: "checkout"}
+	deployment := func(gpus int) string {
+		return fmt.Sprintf(`{"kind":"Deployment","metadata":{"name":"api"},"spec":{"replicas":2,"template":{"spec":{"containers":[`+
+			`{"name":"api","resources":{"requests":{"cpu":"1","memory":"1Gi"},"limits":{"nvidia.com/gpu":%d}}}]}}}}`, gpus)
+	}
+	argo := &fakeArgoCD{
+		apps: map[models.AppRef]ApplicationInfo{checkout: {Project: "commerce", DestinationNamespace: "shop"}},
+		manifests: map[string][]string{
+			"shop:checkout@aaaaaaa": {deployment(1)},
+			"shop:checkout@bbbbbbb": {deployment(2)},
+		},
+		// The server compares CPU, memory and replicas only, so it finds no change.
+		costs: map[models.AppRef]models.ChangeCost{checkout: {Scope: models.ScopeApplication}},
+	}
+	gh := &fakeGitHub{files: []string{"apps/checkout/values.yaml"}}
+
+	_, err := Run(context.Background(), Config{
+		Event: PullRequestEvent{
+			RepoFullName: "acme/gitops", Number: 9, BaseSHA: "aaaaaaa", HeadSHA: "bbbbbbb",
+			BaseRepoFullName: "acme/gitops", HeadRepoFullName: "acme/gitops",
+		},
+		Apps:    []AppMapping{{App: checkout, Patterns: []string{"apps/**"}}},
+		Figures: FiguresFull,
+	}, argo, gh)
+	require.NoError(t, err)
+	assert.Contains(t, gh.upsertedBody, "No change to CPU or memory requests or replicas")
+	assert.Contains(t, gh.upsertedBody, "This PR also changes `nvidia.com/gpu` in `shop:checkout`, which is not priced.")
 }
