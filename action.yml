@@ -1,0 +1,50 @@
+name: 'Cost Intelligence for Argo CD — PR Cost'
+description: 'Estimates the monthly Kubernetes cost of a pull request using this cluster''s measured OpenCost rates and posts or updates a PR comment.'
+author: 'Octopus Deploy'
+
+branding:
+  icon: 'dollar-sign'
+  color: 'blue'
+
+inputs:
+  argocd-url:
+    description: 'Base URL of the Argo CD server (for example https://argocd.example.com).'
+    required: true
+  argocd-token:
+    description: 'Argo CD API token with applications,get and extensions,invoke permissions.'
+    required: true
+  apps:
+    description: 'YAML mapping of Argo CD applications (<namespace>:<name>) to the path glob(s) in this repository that feed each application.'
+    required: true
+  figures:
+    description: 'Which figures to include in the comment: "full" (default) shows current, projected and budget amounts; "change-only" shows only the delta and budget status.'
+    required: false
+    default: 'full'
+  github-token:
+    description: 'GitHub token used to list pull request files and post or update the comment.'
+    required: false
+    default: ${{ github.token }}
+  extension-path:
+    description: 'Argo CD extension proxy path prefix for Cost Intelligence.'
+    required: false
+    default: '/extensions/cost-intel'
+  argocd-namespace:
+    description: 'Default Argo CD application namespace when an entry in apps omits the namespace prefix.'
+    required: false
+    default: 'argocd'
+  insecure:
+    description: 'Skip TLS certificate verification when connecting to Argo CD (only for local or self-signed clusters).'
+    required: false
+    default: 'false'
+
+outputs:
+  monthly-change:
+    description: 'Total estimated monthly cost change in USD across all estimated applications.'
+  apps-estimated:
+    description: 'Number of applications that were estimated.'
+  comment-id:
+    description: 'ID of the pull request comment created or updated (0 when no comment was posted).'
+
+runs:
+  using: 'docker'
+  image: 'action/Dockerfile'

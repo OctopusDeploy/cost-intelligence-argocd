@@ -1,0 +1,166 @@
+package prcost
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/OctopusDeploy/cost-intelligence-argocd/pkg/models"
+)
+
+type fakeArgoCD struct {
+	apps      map[models.AppRef]ApplicationInfo
+	appErr    map[models.AppRef]error
+	manifests map[string][]string // key: app + "@" + rev
+	costs     map[models.AppRef]models.ChangeCost
+	called    int
+}
+
+func (f *fakeArgoCD) GetApplication(_ context.Context, app models.AppRef) (ApplicationInfo, error) {
+	f.called++
+	if err := f.appErr[app]; err != nil {
+		return ApplicationInfo{}, err
+	}
+	return f.apps[app], nil
+}
+
+func (f *fakeArgoCD) GetManifests(_ context.Context, app models.AppRef, revision string) ([]string, error) {
+	return f.manifests[app.String()+"@"+revision], nil
+}
+
+func (f *fakeArgoCD) EstimateChange(_ context.Context, app models.AppRef, _ string, _ models.ChangeRequest) (models.ChangeCost, error) {
+	return f.costs[app], nil
+}
+
+type fakeGitHub struct {
+	files        []string
+	existingID   int64
+	upsertedBody string
+	upsertCount  int
+}
+
+func (f *fakeGitHub) ListPRFiles(_ context.Context, _ string, _ int) ([]string, error) {
+	return f.files, nil
+}
+
+func (f *fakeGitHub) FindComment(_ context.Context, _ string, _ int) (int64, bool, error) {
+	return f.existingID, f.existingID > 0, nil
+}
+
+func (f *fakeGitHub) UpsertComment(_ context.Context, _ string, _ int, body string) (int64, error) {
+	f.upsertCount++
+	f.upsertedBody = body
+	if f.existingID > 0 {
+		return f.existingID, nil
+	}
+	return 101, nil
+}
+
+func TestRun_SkipsForkPRs(t *testing.T) {
+	t.Parallel()
+
+	argo := &fakeArgoCD{}
+	gh := &fakeGitHub{files: []string{"apps/checkout/deploy.yaml"}}
+	res, err := Run(context.Background(), Config{
+		Event: PullRequestEvent{
+			RepoFullName:     "acme/gitops",
+			Number:           7,
+			BaseSHA:          "aaaaaaa",
+			HeadSHA:          "bbbbbbb",
+			BaseRepoFullName: "acme/gitops",
+			HeadRepoFullName: "external/gitops",
+		},
+		Apps: []AppMapping{{App: models.AppRef{Namespace: "shop", Name: "checkout"}, Patterns: []string{"apps/checkout/**"}}},
+	}, argo, gh)
+	require.NoError(t, err)
+	assert.True(t, res.SkippedFork)
+	assert.Zero(t, argo.called)
+	assert.Zero(t, gh.upsertCount)
+}
+
+func TestRun_NoMatchedApps(t *testing.T) {
+	t.Parallel()
+
+	event := PullRequestEvent{
+		RepoFullName: "acme/gitops", Number: 8, BaseSHA: "aaaaaaa", HeadSHA: "bbbbbbb",
+		BaseRepoFullName: "acme/gitops", HeadRepoFullName: "acme/gitops",
+	}
+	apps := []AppMapping{{App: models.AppRef{Namespace: "shop", Name: "checkout"}, Patterns: []string{"apps/checkout/**"}}}
+
+	// No prior comment -> stays silent.
+	ghSilent := &fakeGitHub{files: []string{"README.md"}}
+	res, err := Run(context.Background(), Config{Event: event, Apps: apps, Figures: FiguresFull}, &fakeArgoCD{}, ghSilent)
+	require.NoError(t, err)
+	assert.Zero(t, ghSilent.upsertCount)
+	assert.Zero(t, res.CommentID)
+
+	// Prior comment exists -> updates it to "No change".
+	ghExisting := &fakeGitHub{files: []string{"README.md"}, existingID: 55}
+	res, err = Run(context.Background(), Config{Event: event, Apps: apps, Figures: FiguresFull}, &fakeArgoCD{}, ghExisting)
+	require.NoError(t, err)
+	assert.Equal(t, 1, ghExisting.upsertCount)
+	assert.Equal(t, int64(55), res.CommentID)
+	assert.Contains(t, ghExisting.upsertedBody, "No change to resource requests or replicas")
+}
+
+func TestRun_MixedEstimatedRemoteAndFailedApps(t *testing.T) {
+	t.Parallel()
+
+	checkout := models.AppRef{Namespace: "shop", Name: "checkout"}
+	remote := models.AppRef{Namespace: "eu", Name: "web"}
+	broken := models.AppRef{Namespace: "shop", Name: "legacy"}
+
+	argo := &fakeArgoCD{
+		apps: map[models.AppRef]ApplicationInfo{
+			checkout: {Project: "commerce", Annotations: map[string]string{BudgetAnnotation: "450"}},
+			remote:   {Project: "commerce"},
+		},
+		appErr: map[models.AppRef]error{
+			broken: errors.New("HTTP 404: app not found"),
+		},
+		manifests: map[string][]string{
+			"shop:checkout@aaaaaaa": {`{"kind":"Deployment","metadata":{"name":"api","namespace":"shop"},"spec":{"replicas":2,"template":{"spec":{"containers":[{"name":"api","resources":{"requests":{"cpu":"500m","memory":"512Mi"}}}]}}}}`},
+			"shop:checkout@bbbbbbb": {`{"kind":"Deployment","metadata":{"name":"api","namespace":"shop"},"spec":{"replicas":4,"template":{"spec":{"containers":[{"name":"api","resources":{"requests":{"cpu":"500m","memory":"512Mi"}}}]}}}}`},
+		},
+		costs: map[models.AppRef]models.ChangeCost{
+			checkout: {
+				Scope:          models.ScopeApplication,
+				CurrentMonthly: new(400.0),
+				MonthlyChange:  80.0,
+				Workloads: []models.WorkloadChange{{
+					Kind: "Deployment", Name: "api", Change: models.WorkloadChanged, Basis: models.BasisMeasured,
+					Before: &models.WorkloadState{Pods: new(2.0)}, After: &models.WorkloadState{Pods: new(4.0)},
+					MonthlyChange: new(80.0),
+				}},
+			},
+			remote: {
+				NotEstimated: "deploys to another cluster, which this service does not measure",
+			},
+		},
+	}
+	gh := &fakeGitHub{files: []string{"apps/all/values.yaml"}}
+
+	res, err := Run(context.Background(), Config{
+		Event: PullRequestEvent{
+			RepoFullName: "acme/gitops", Number: 9, BaseSHA: "aaaaaaa", HeadSHA: "bbbbbbb",
+			BaseRepoFullName: "acme/gitops", HeadRepoFullName: "acme/gitops",
+		},
+		Apps: []AppMapping{
+			{App: checkout, Patterns: []string{"apps/**"}},
+			{App: remote, Patterns: []string{"apps/**"}},
+			{App: broken, Patterns: []string{"apps/**"}},
+		},
+		Figures: FiguresFull,
+	}, argo, gh)
+	require.NoError(t, err)
+	assert.Equal(t, 3, res.AppsMatched)
+	assert.Equal(t, 1, res.AppsEstimated)
+	assert.InDelta(t, 80.0, res.MonthlyChange, 1e-9)
+	assert.Equal(t, int64(101), res.CommentID)
+	assert.Contains(t, gh.upsertedBody, "| `shop:checkout` | $400.00 | $480.00 | **+$80.00** | Over budget (107% of $450.00) |")
+	assert.Contains(t, gh.upsertedBody, "- `eu:web` deploys to another cluster, which this service does not measure.")
+	assert.Contains(t, gh.upsertedBody, "- `shop:legacy` could not be read from Argo CD: `HTTP 404: app not found`.")
+}

@@ -1,0 +1,223 @@
+package prcost
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+)
+
+const (
+	defaultGitHubAPIURL = "https://api.github.com"
+	maxGitHubPages      = 30
+)
+
+// PullRequestEvent holds the fields the Action reads from GITHUB_EVENT_PATH.
+type PullRequestEvent struct {
+	RepoFullName     string
+	Number           int
+	BaseSHA          string
+	HeadSHA          string
+	BaseRepoFullName string
+	HeadRepoFullName string
+}
+
+// IsFork reports whether the pull request originates from a fork repository.
+func (e PullRequestEvent) IsFork() bool {
+	return e.HeadRepoFullName == "" || !strings.EqualFold(e.HeadRepoFullName, e.BaseRepoFullName)
+}
+
+// ParsePullRequestEvent reads and parses a GitHub Actions pull_request webhook payload file.
+func ParsePullRequestEvent(path string) (PullRequestEvent, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return PullRequestEvent{}, fmt.Errorf("read GitHub event file: %w", err)
+	}
+	var payload struct {
+		PullRequest *struct {
+			Number int `json:"number"`
+			Base   struct {
+				SHA  string `json:"sha"`
+				Repo *struct {
+					FullName string `json:"full_name"`
+				} `json:"repo"`
+			} `json:"base"`
+			Head struct {
+				SHA  string `json:"sha"`
+				Repo *struct {
+					FullName string `json:"full_name"`
+				} `json:"repo"`
+			} `json:"head"`
+		} `json:"pull_request"`
+		Repository struct {
+			FullName string `json:"full_name"`
+		} `json:"repository"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return PullRequestEvent{}, fmt.Errorf("parse GitHub event JSON: %w", err)
+	}
+	if payload.PullRequest == nil {
+		return PullRequestEvent{}, errors.New("GitHub event does not contain a pull_request payload")
+	}
+	pr := payload.PullRequest
+	if pr.Number <= 0 || pr.Base.SHA == "" || pr.Head.SHA == "" {
+		return PullRequestEvent{}, errors.New("pull_request payload is missing number or base/head SHA")
+	}
+	ev := PullRequestEvent{
+		RepoFullName: payload.Repository.FullName,
+		Number:       pr.Number,
+		BaseSHA:      pr.Base.SHA,
+		HeadSHA:      pr.Head.SHA,
+	}
+	if pr.Base.Repo != nil {
+		ev.BaseRepoFullName = pr.Base.Repo.FullName
+	}
+	if pr.Head.Repo != nil {
+		ev.HeadRepoFullName = pr.Head.Repo.FullName
+	}
+	if ev.RepoFullName == "" {
+		ev.RepoFullName = ev.BaseRepoFullName
+	}
+	if ev.RepoFullName == "" {
+		return PullRequestEvent{}, errors.New("GitHub event is missing repository full_name")
+	}
+	return ev, nil
+}
+
+// GitHubClient talks to the GitHub REST API to list PR files and upsert the cost comment.
+type GitHubClient struct {
+	apiURL     string
+	token      string
+	httpClient *http.Client
+}
+
+// NewGitHubClient constructs a GitHubClient targeting apiURL (defaults to https://api.github.com).
+func NewGitHubClient(apiURL, token string) *GitHubClient {
+	return &GitHubClient{
+		apiURL:     strings.TrimRight(cmp.Or(strings.TrimSpace(apiURL), defaultGitHubAPIURL), "/"),
+		token:      token,
+		httpClient: &http.Client{Timeout: defaultHTTPTimeout},
+	}
+}
+
+// ListPRFiles returns the list of file paths modified in a pull request.
+func (c *GitHubClient) ListPRFiles(ctx context.Context, repo string, prNumber int) ([]string, error) {
+	var files []string
+	for page := 1; page <= maxGitHubPages; page++ {
+		endpoint := fmt.Sprintf("%s/repos/%s/pulls/%d/files?per_page=100&page=%d", c.apiURL, repo, prNumber, page)
+		var batch []struct {
+			Filename string `json:"filename"`
+		}
+		if err := c.doJSON(ctx, http.MethodGet, endpoint, nil, &batch); err != nil {
+			return nil, err
+		}
+		for _, f := range batch {
+			if f.Filename != "" {
+				files = append(files, f.Filename)
+			}
+		}
+		if len(batch) < 100 {
+			break
+		}
+	}
+	return files, nil
+}
+
+// FindComment returns the ID of an existing PR comment containing CommentMarker, or (0, false, nil).
+func (c *GitHubClient) FindComment(ctx context.Context, repo string, prNumber int) (int64, bool, error) {
+	for page := 1; page <= maxGitHubPages; page++ {
+		endpoint := fmt.Sprintf("%s/repos/%s/issues/%d/comments?per_page=100&page=%d", c.apiURL, repo, prNumber, page)
+		var batch []struct {
+			ID   int64  `json:"id"`
+			Body string `json:"body"`
+		}
+		if err := c.doJSON(ctx, http.MethodGet, endpoint, nil, &batch); err != nil {
+			return 0, false, err
+		}
+		for _, comment := range batch {
+			if strings.Contains(comment.Body, CommentMarker) {
+				return comment.ID, true, nil
+			}
+		}
+		if len(batch) < 100 {
+			break
+		}
+	}
+	return 0, false, nil
+}
+
+// UpsertComment updates the existing Cost Intelligence PR comment if one exists, or posts a new one.
+func (c *GitHubClient) UpsertComment(ctx context.Context, repo string, prNumber int, body string) (int64, error) {
+	existingID, found, err := c.FindComment(ctx, repo, prNumber)
+	if err != nil {
+		return 0, err
+	}
+	payload := struct {
+		Body string `json:"body"`
+	}{Body: body}
+	var resp struct {
+		ID int64 `json:"id"`
+	}
+	if found {
+		endpoint := fmt.Sprintf("%s/repos/%s/issues/comments/%d", c.apiURL, repo, existingID)
+		if err := c.doJSON(ctx, http.MethodPatch, endpoint, payload, &resp); err != nil {
+			return 0, err
+		}
+		return resp.ID, nil
+	}
+	endpoint := fmt.Sprintf("%s/repos/%s/issues/%d/comments", c.apiURL, repo, prNumber)
+	if err := c.doJSON(ctx, http.MethodPost, endpoint, payload, &resp); err != nil {
+		return 0, err
+	}
+	return resp.ID, nil
+}
+
+func (c *GitHubClient) doJSON(ctx context.Context, method, endpoint string, body, dst any) error {
+	var bodyReader io.Reader = http.NoBody
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return fmt.Errorf("encode GitHub request: %w", err)
+		}
+		bodyReader = bytes.NewReader(encoded)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, bodyReader)
+	if err != nil {
+		return fmt.Errorf("create GitHub request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-Github-Api-Version", "2022-11-28")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIRespBytes+1))
+	if err != nil {
+		return fmt.Errorf("read GitHub response: %w", err)
+	}
+	if int64(len(raw)) > maxAPIRespBytes {
+		return fmt.Errorf("GitHub response exceeded %d bytes", maxAPIRespBytes)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("GitHub HTTP %d: %s", resp.StatusCode, extractAPIError(raw))
+	}
+	if dst != nil {
+		if err := json.Unmarshal(raw, dst); err != nil {
+			return fmt.Errorf("decode GitHub response: %w", err)
+		}
+	}
+	return nil
+}

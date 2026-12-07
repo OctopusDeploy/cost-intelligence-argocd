@@ -1,0 +1,135 @@
+package prcost
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+
+	"github.com/OctopusDeploy/cost-intelligence-argocd/pkg/models"
+)
+
+func TestRenderComment_LayoutA_FullAndChangeOnly(t *testing.T) {
+	t.Parallel()
+
+	in := CommentInput{
+		BaseSHA: "a1b2c3d4e5f6",
+		HeadSHA: "9f8e7d6c5b4a",
+		Figures: FiguresFull,
+		Apps: []AppEstimate{
+			{
+				App:    models.AppRef{Namespace: "shop", Name: "checkout"},
+				Budget: new(450.0),
+				Cost: models.ChangeCost{
+					Scope:          models.ScopeApplication,
+					CurrentMonthly: new(412.30),
+					MonthlyChange:  98.50,
+					Workloads: []models.WorkloadChange{
+						{
+							Kind: "Deployment", Name: "checkout-api", Change: models.WorkloadChanged, Basis: models.BasisMeasured,
+							Before:        &models.WorkloadState{Pods: new(2.0), Containers: []models.ContainerSpec{{Name: "api", Requests: models.Resources{CPUCores: 0.5, MemoryBytes: 512 * 1024 * 1024}}}},
+							After:         &models.WorkloadState{Pods: new(4.0), Containers: []models.ContainerSpec{{Name: "api", Requests: models.Resources{CPUCores: 0.5, MemoryBytes: 768 * 1024 * 1024}}}},
+							MonthlyChange: new(98.50),
+						},
+					},
+				},
+			},
+			{
+				App: models.AppRef{Namespace: "shop", Name: "cart"},
+				Cost: models.ChangeCost{
+					Scope:          models.ScopeApplication,
+					CurrentMonthly: new(96.20),
+					MonthlyChange:  -14.60,
+					Workloads: []models.WorkloadChange{
+						{
+							Kind: "Deployment", Name: "cart", Change: models.WorkloadChanged, Basis: models.BasisNamespace,
+							Before:        &models.WorkloadState{Pods: new(2.0), Containers: []models.ContainerSpec{{Name: "cart", Requests: models.Resources{CPUCores: 0.5, MemoryBytes: 256 * 1024 * 1024}}}},
+							After:         &models.WorkloadState{Pods: new(2.0), Containers: []models.ContainerSpec{{Name: "cart", Requests: models.Resources{CPUCores: 0.25, MemoryBytes: 256 * 1024 * 1024}}}},
+							MonthlyChange: new(-14.60),
+						},
+					},
+				},
+			},
+		},
+		Skipped: []SkippedApp{
+			{App: models.AppRef{Namespace: "eu", Name: "web"}, Reason: "deploys to another cluster, which this service does not measure"},
+		},
+	}
+
+	full := RenderComment(in)
+	assert.Contains(t, full, CommentMarker)
+	assert.Contains(t, full, "**+$83.90 a month** across 2 applications.")
+	assert.Contains(t, full, "| Application | Now | After this PR | Change | Budget |")
+	assert.Contains(t, full, "| `shop:checkout` | $412.30 | $510.80 | **+$98.50** | Over budget (114% of $450.00) |")
+	assert.Contains(t, full, "| `shop:cart` | $96.20 | $81.60 | **−$14.60** | — |")
+	assert.Contains(t, full, "> [!CAUTION]\n> This PR takes `shop:checkout` over its monthly budget of $450.00: $510.80 a month, 114% of budget.")
+	assert.Contains(t, full, "<details><summary>What changed</summary>")
+	assert.Contains(t, full, "Replicas 2 → 4; Memory 512Mi → 768Mi")
+	assert.Contains(t, full, "CPU 500m → 250m")
+	assert.Contains(t, full, "−$14.60 ¹")
+	assert.Contains(t, full, "¹ No measured cost yet: priced at the average rate of the other pods in its namespace.")
+	assert.Contains(t, full, "- `eu:web` deploys to another cluster, which this service does not measure.")
+	assert.Contains(t, full, "`a1b2c3d` (base) and `9f8e7d6` (this PR)")
+
+	in.Figures = FiguresChangeOnly
+	changeOnly := RenderComment(in)
+	assert.Contains(t, changeOnly, "| Application | Change | Budget |")
+	assert.NotContains(t, changeOnly, "$412.30")
+	assert.NotContains(t, changeOnly, "$450.00")
+	assert.Contains(t, changeOnly, "| `shop:checkout` | **+$98.50** | Over budget |")
+	assert.Contains(t, changeOnly, "> [!CAUTION]\n> This PR takes `shop:checkout` over its monthly budget.")
+}
+
+func TestRenderComment_NoChangesAndNewWorkloads(t *testing.T) {
+	t.Parallel()
+
+	empty := RenderComment(CommentInput{
+		BaseSHA: "1111111",
+		HeadSHA: "2222222",
+		Figures: FiguresFull,
+		Apps: []AppEstimate{
+			{App: models.AppRef{Namespace: "shop", Name: "checkout"}, Cost: models.ChangeCost{}},
+		},
+	})
+	assert.Contains(t, empty, "No change to resource requests or replicas, so no change in cost is expected.")
+
+	newApp := RenderComment(CommentInput{
+		BaseSHA: "1111111",
+		HeadSHA: "2222222",
+		Figures: FiguresFull,
+		Apps: []AppEstimate{
+			{
+				App:    models.AppRef{Namespace: "team-b", Name: "reports"},
+				Budget: new(100.0),
+				Cost: models.ChangeCost{
+					MonthlyChange: 80.00,
+					Workloads: []models.WorkloadChange{
+						{
+							Kind: "Deployment", Name: "reports", Change: models.WorkloadAdded, Basis: models.BasisCluster,
+							After:         &models.WorkloadState{Pods: new(1.0), Containers: []models.ContainerSpec{{Name: "reports", Requests: models.Resources{CPUCores: 0.5, MemoryBytes: 1024 * 1024 * 1024}}}},
+							MonthlyChange: new(80.00),
+						},
+						{
+							Kind: "CronJob", Name: "nightly", Change: models.WorkloadAdded, Basis: models.BasisNone,
+							After: &models.WorkloadState{Pods: nil},
+						},
+					},
+				},
+			},
+		},
+	})
+	assert.Contains(t, newApp, "| `team-b:reports` | New | $80.00 | **+$80.00** | Above 75% of budget (80% of $100.00) |")
+	assert.Contains(t, newApp, "> [!WARNING]\n> After this PR `team-b:reports` is at 80% of its $100.00 monthly budget.")
+	assert.Contains(t, newApp, "New: 1 replica, 500m CPU, 1Gi")
+	assert.Contains(t, newApp, "+$80.00 ²")
+	assert.Contains(t, newApp, "Not priced ³")
+	assert.Contains(t, newApp, "² No measured cost yet, nor any other pod in its namespace")
+	assert.Contains(t, newApp, "³ Not priced:")
+}
+
+func TestFormatMoney(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "$0.00", formatSignedMoney(0))
+	assert.Equal(t, "+$1,234.56", formatSignedMoney(1234.56))
+	assert.Equal(t, "−$1,234.56", formatSignedMoney(-1234.56))
+}

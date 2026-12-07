@@ -1,0 +1,443 @@
+package prcost
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+
+	"github.com/OctopusDeploy/cost-intelligence-argocd/pkg/models"
+)
+
+// CommentMarker identifies the pull request comment managed by this Action so subsequent pushes
+// update it in place rather than posting duplicates.
+const CommentMarker = "<!-- cost-intelligence:pr-cost -->"
+
+// FiguresMode controls whether the PR comment shows full dollar totals and budgets or only the
+// cost change (recommended for public repositories).
+type FiguresMode string
+
+const (
+	FiguresFull       FiguresMode = "full"
+	FiguresChangeOnly FiguresMode = "change-only"
+)
+
+// AppEstimate is the pricing result for one application touched by the pull request.
+type AppEstimate struct {
+	App    models.AppRef
+	Cost   models.ChangeCost
+	Budget *float64 // nil when no valid monthly-budget annotation is set on the Application
+}
+
+// SkippedApp is an application touched by the pull request that could not be estimated.
+type SkippedApp struct {
+	App    models.AppRef
+	Reason string
+}
+
+// CommentInput holds all inputs needed to render the Layout A pull request comment.
+type CommentInput struct {
+	BaseSHA string
+	HeadSHA string
+	Figures FiguresMode
+	Apps    []AppEstimate
+	Skipped []SkippedApp
+}
+
+type evaluatedApp struct {
+	AppEstimate
+	after  *float64
+	budget *BudgetStatus
+}
+
+// RenderComment renders Layout A of the pull request cost comment in GitHub-flavoured Markdown.
+func RenderComment(in CommentInput) string {
+	full := in.Figures != FiguresChangeOnly
+
+	var priced []evaluatedApp
+	var total float64
+	for _, a := range in.Apps {
+		if len(a.Cost.Workloads) == 0 && len(a.Cost.Skipped) == 0 {
+			continue
+		}
+		ev := evaluateApp(a)
+		priced = append(priced, ev)
+		total += a.Cost.MonthlyChange
+	}
+
+	var b strings.Builder
+	b.WriteString(CommentMarker)
+	b.WriteString("\n### Cost of this pull request\n\n")
+
+	if len(priced) == 0 {
+		b.WriteString("No change to resource requests or replicas, so no change in cost is expected.\n\n")
+	} else {
+		noun := "application"
+		if len(priced) > 1 {
+			noun = "applications"
+		}
+		fmt.Fprintf(&b, "**%s a month** across %d %s.\n\n", formatSignedMoney(total), len(priced), noun)
+
+		if full {
+			b.WriteString("| Application | Now | After this PR | Change | Budget |\n")
+			b.WriteString("|:--|:--|--:|--:|:--|\n")
+			for _, a := range priced {
+				fmt.Fprintf(&b, "| `%s` | %s | %s | **%s** | %s |\n",
+					sanitizeInline(a.App.String()),
+					nowCell(a),
+					afterCell(a),
+					formatSignedMoney(a.Cost.MonthlyChange),
+					budgetCell(a, true),
+				)
+			}
+		} else {
+			b.WriteString("| Application | Change | Budget |\n")
+			b.WriteString("|:--|--:|:--|\n")
+			for _, a := range priced {
+				fmt.Fprintf(&b, "| `%s` | **%s** | %s |\n",
+					sanitizeInline(a.App.String()),
+					formatSignedMoney(a.Cost.MonthlyChange),
+					budgetCell(a, false),
+				)
+			}
+		}
+		b.WriteString("\n")
+
+		for _, a := range priced {
+			if alert := budgetAlert(a, full); alert != "" {
+				b.WriteString(alert)
+				b.WriteString("\n")
+			}
+		}
+
+		b.WriteString("<details><summary>What changed</summary>\n\n")
+		for _, a := range priced {
+			fmt.Fprintf(&b, "#### `%s`\n\n", sanitizeInline(a.App.String()))
+			writeWorkloadTable(&b, a.Cost)
+			b.WriteString("\n")
+		}
+		if fn := footnotes(priced); fn != "" {
+			b.WriteString(fn)
+			b.WriteString("\n\n")
+		}
+		b.WriteString("</details>\n\n")
+	}
+
+	if len(in.Skipped) > 0 {
+		b.WriteString("Not estimated:\n\n")
+		for _, s := range in.Skipped {
+			fmt.Fprintf(&b, "- `%s` %s.\n", sanitizeInline(s.App.String()), strings.TrimSuffix(sanitizeReason(s.Reason), "."))
+		}
+		b.WriteString("\n")
+	}
+
+	fmt.Fprintf(&b,
+		"<sub>Estimated by Cost Intelligence for Argo CD from the manifests Argo CD renders at `%s` (base) and `%s` (this PR), "+
+			"priced at what this cluster paid per CPU and GB-hour over the last day. Billed at the larger of request and use, as OpenCost does. "+
+			"Measured cost after the sync can differ.</sub>\n",
+		shortSHA(in.BaseSHA), shortSHA(in.HeadSHA),
+	)
+	return b.String()
+}
+
+func evaluateApp(a AppEstimate) evaluatedApp {
+	ev := evaluatedApp{AppEstimate: a}
+	switch {
+	case a.Cost.CurrentMonthly != nil:
+		after := math.Max(0, *a.Cost.CurrentMonthly+a.Cost.MonthlyChange)
+		ev.after = &after
+	case a.Cost.Scope != models.ScopeNamespace:
+		// Brand-new application (no stored record yet): after this PR is its estimated change.
+		after := math.Max(0, a.Cost.MonthlyChange)
+		ev.after = &after
+	}
+	if a.Budget != nil && ev.after != nil {
+		st := EvaluateBudget(*ev.after, *a.Budget)
+		ev.budget = &st
+	}
+	return ev
+}
+
+func nowCell(a evaluatedApp) string {
+	if a.Cost.CurrentMonthly != nil {
+		return formatMoney(*a.Cost.CurrentMonthly)
+	}
+	if a.Cost.Scope == models.ScopeNamespace {
+		return "—"
+	}
+	return "New"
+}
+
+func afterCell(a evaluatedApp) string {
+	if a.after == nil {
+		return "—"
+	}
+	return formatMoney(*a.after)
+}
+
+func budgetCell(a evaluatedApp, full bool) string {
+	if a.budget == nil {
+		return "—"
+	}
+	if !full {
+		return a.budget.Level.Label()
+	}
+	return fmt.Sprintf("%s (%s of %s)", a.budget.Level.Label(), a.budget.Share, formatMoney(a.budget.Amount))
+}
+
+func budgetAlert(a evaluatedApp, full bool) string {
+	if a.budget == nil || a.budget.Level == BudgetWithin {
+		return ""
+	}
+	ref := inlineCode(a.App.String())
+	if a.budget.Level == BudgetOver {
+		if full {
+			return fmt.Sprintf("> [!CAUTION]\n> This PR takes %s over its monthly budget of %s: %s a month, %s of budget.\n",
+				ref, formatMoney(a.budget.Amount), formatMoney(*a.after), a.budget.Share)
+		}
+		return fmt.Sprintf("> [!CAUTION]\n> This PR takes %s over its monthly budget.\n", ref)
+	}
+	if full {
+		return fmt.Sprintf("> [!WARNING]\n> After this PR %s is at %s of its %s monthly budget.\n",
+			ref, a.budget.Share, formatMoney(a.budget.Amount))
+	}
+	return fmt.Sprintf("> [!WARNING]\n> After this PR %s is %s.\n", ref, strings.ToLower(a.budget.Level.Label()))
+}
+
+func writeWorkloadTable(b *strings.Builder, cost models.ChangeCost) {
+	b.WriteString("| Workload | Change | Monthly cost |\n")
+	b.WriteString("|:--|:--|--:|\n")
+	for _, w := range cost.Workloads {
+		fmt.Fprintf(b, "| %s `%s` | %s | %s |\n",
+			sanitizeInline(w.Kind),
+			sanitizeInline(w.Name),
+			describeWorkloadChange(w),
+			deltaCell(w),
+		)
+	}
+	for _, s := range cost.Skipped {
+		fmt.Fprintf(b, "| %s `%s` | Skipped: %s | Not priced |\n",
+			sanitizeInline(s.Kind),
+			sanitizeInline(s.Name),
+			sanitizeTableCell(s.Reason),
+		)
+	}
+}
+
+func deltaCell(w models.WorkloadChange) string {
+	if w.MonthlyChange == nil {
+		return "Not priced ³"
+	}
+	suffix := ""
+	switch w.Basis {
+	case models.BasisNamespace:
+		suffix = " ¹"
+	case models.BasisCluster:
+		suffix = " ²"
+	}
+	return formatSignedMoney(*w.MonthlyChange) + suffix
+}
+
+func footnotes(apps []evaluatedApp) string {
+	var hasNS, hasCluster, hasNone bool
+	for _, a := range apps {
+		for _, w := range a.Cost.Workloads {
+			switch {
+			case w.MonthlyChange == nil || w.Basis == models.BasisNone:
+				hasNone = true
+			case w.Basis == models.BasisNamespace:
+				hasNS = true
+			case w.Basis == models.BasisCluster:
+				hasCluster = true
+			}
+		}
+	}
+	var lines []string
+	if hasNS {
+		lines = append(lines, "<sub>¹ No measured cost yet: priced at the average rate of the other pods in its namespace.</sub>")
+	}
+	if hasCluster {
+		lines = append(lines, "<sub>² No measured cost yet, nor any other pod in its namespace: priced at the cluster's average rate.</sub>")
+	}
+	if hasNone {
+		lines = append(lines, "<sub>³ Not priced: no measured runs or rate available yet.</sub>")
+	}
+	return strings.Join(lines, "<br>\n")
+}
+
+func describeWorkloadChange(w models.WorkloadChange) string {
+	switch w.Change {
+	case models.WorkloadAdded:
+		return describeAdded(w.After)
+	case models.WorkloadRemoved:
+		return "Removed"
+	default:
+		return describeModified(w.Before, w.After)
+	}
+}
+
+func describeAdded(after *models.WorkloadState) string {
+	if after == nil {
+		return "New"
+	}
+	var parts []string
+	if after.Pods != nil {
+		parts = append(parts, formatPodCount(*after.Pods))
+	}
+	cpu, mem := sumRequests(after.Containers)
+	if cpu > 0 {
+		parts = append(parts, formatCPU(cpu)+" CPU")
+	}
+	if mem > 0 {
+		parts = append(parts, formatMemory(mem))
+	}
+	if len(parts) == 0 {
+		return "New"
+	}
+	return "New: " + strings.Join(parts, ", ")
+}
+
+func describeModified(before, after *models.WorkloadState) string {
+	if before == nil || after == nil {
+		return "Changed"
+	}
+	var parts []string
+	if before.Pods != nil && after.Pods != nil && *before.Pods != *after.Pods {
+		parts = append(parts, fmt.Sprintf("Replicas %s → %s", formatNumber(*before.Pods), formatNumber(*after.Pods)))
+	}
+	bCPU, bMem := sumRequests(before.Containers)
+	aCPU, aMem := sumRequests(after.Containers)
+	if bCPU != aCPU {
+		parts = append(parts, fmt.Sprintf("CPU %s → %s", formatCPU(bCPU), formatCPU(aCPU)))
+	}
+	if bMem != aMem {
+		parts = append(parts, fmt.Sprintf("Memory %s → %s", formatMemory(bMem), formatMemory(aMem)))
+	}
+	if len(parts) == 0 {
+		return "Changed"
+	}
+	return strings.Join(parts, "; ")
+}
+
+func sumRequests(containers []models.ContainerSpec) (cpu, mem float64) {
+	for _, c := range containers {
+		cpu += c.Requests.CPUCores
+		mem += c.Requests.MemoryBytes
+	}
+	return cpu, mem
+}
+
+func formatPodCount(pods float64) string {
+	if pods == 1 {
+		return "1 replica"
+	}
+	return formatNumber(pods) + " replicas"
+}
+
+func formatNumber(v float64) string {
+	if math.Abs(v-math.Round(v)) < 1e-6 {
+		return fmt.Sprintf("%.0f", math.Round(v))
+	}
+	return fmt.Sprintf("%.1f", v)
+}
+
+func formatCPU(cores float64) string {
+	if cores == 0 {
+		return "0"
+	}
+	if cores < 1 {
+		return fmt.Sprintf("%.0fm", math.Round(cores*1000))
+	}
+	if math.Abs(cores-math.Round(cores)) < 1e-6 {
+		return fmt.Sprintf("%.0f", math.Round(cores))
+	}
+	return fmt.Sprintf("%.2g", cores)
+}
+
+func formatMemory(bytes float64) string {
+	const (
+		kiB = 1024
+		miB = 1024 * kiB
+		giB = 1024 * miB
+	)
+	switch {
+	case bytes == 0:
+		return "0"
+	case bytes >= giB:
+		v := bytes / giB
+		if math.Abs(v-math.Round(v)) < 1e-6 {
+			return fmt.Sprintf("%.0fGi", math.Round(v))
+		}
+		return fmt.Sprintf("%.1fGi", v)
+	case bytes >= miB:
+		return fmt.Sprintf("%.0fMi", math.Round(bytes/miB))
+	default:
+		return fmt.Sprintf("%.0fKi", math.Round(bytes/kiB))
+	}
+}
+
+func formatMoney(v float64) string {
+	abs := math.Abs(v)
+	cents := int64(math.Round(abs * 100))
+	whole := cents / 100
+	frac := cents % 100
+	return fmt.Sprintf("$%s.%02d", formatWithCommas(whole), frac)
+}
+
+func formatSignedMoney(v float64) string {
+	cents := int64(math.Round(v * 100))
+	switch {
+	case cents > 0:
+		return "+" + formatMoney(v)
+	case cents < 0:
+		return "−" + formatMoney(v)
+	default:
+		return "$0.00"
+	}
+}
+
+func formatWithCommas(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	if len(s) <= 3 {
+		return s
+	}
+	var out strings.Builder
+	rem := len(s) % 3
+	if rem > 0 {
+		out.WriteString(s[:rem])
+	}
+	for i := rem; i < len(s); i += 3 {
+		if out.Len() > 0 {
+			out.WriteByte(',')
+		}
+		out.WriteString(s[i : i+3])
+	}
+	return out.String()
+}
+
+func shortSHA(sha string) string {
+	s := strings.TrimSpace(sha)
+	if len(s) > 7 {
+		return s[:7]
+	}
+	return s
+}
+
+func inlineCode(s string) string {
+	return "`" + sanitizeInline(s) + "`"
+}
+
+func sanitizeInline(s string) string {
+	r := strings.NewReplacer("`", "'", "\n", " ", "\r", " ", "|", "/")
+	return strings.TrimSpace(r.Replace(s))
+}
+
+func sanitizeTableCell(s string) string {
+	r := strings.NewReplacer("\n", " ", "\r", " ", "|", "/")
+	return strings.TrimSpace(r.Replace(s))
+}
+
+func sanitizeReason(s string) string {
+	r := strings.NewReplacer("\n", " ", "\r", " ")
+	return strings.TrimSpace(r.Replace(s))
+}

@@ -1,0 +1,164 @@
+package prcost
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/OctopusDeploy/cost-intelligence-argocd/pkg/models"
+)
+
+// ArgoCD is the subset of ArgoCDClient used by Run.
+type ArgoCD interface {
+	GetApplication(ctx context.Context, app models.AppRef) (ApplicationInfo, error)
+	GetManifests(ctx context.Context, app models.AppRef, revision string) ([]string, error)
+	EstimateChange(ctx context.Context, app models.AppRef, project string, req models.ChangeRequest) (models.ChangeCost, error)
+}
+
+// GitHub is the subset of GitHubClient used by Run.
+type GitHub interface {
+	ListPRFiles(ctx context.Context, repo string, prNumber int) ([]string, error)
+	FindComment(ctx context.Context, repo string, prNumber int) (int64, bool, error)
+	UpsertComment(ctx context.Context, repo string, prNumber int, body string) (int64, error)
+}
+
+// Config configures one Action execution.
+type Config struct {
+	Event   PullRequestEvent
+	Apps    []AppMapping
+	Figures FiguresMode
+	Logf    func(format string, args ...any)
+}
+
+// Result summarizes what Run did.
+type Result struct {
+	SkippedFork   bool
+	AppsMatched   int
+	AppsEstimated int
+	MonthlyChange float64
+	CommentID     int64
+	CommentBody   string
+}
+
+// Run evaluates all matched applications on a pull request and posts or updates the cost comment.
+// Per-application Argo CD or pricing errors are reported in the comment under "Not estimated"
+// rather than failing the pull request check.
+func Run(ctx context.Context, cfg Config, argocd ArgoCD, gh GitHub) (Result, error) {
+	logf := cfg.Logf
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	if cfg.Event.IsFork() {
+		logf("Skipping pull request #%d from fork %q", cfg.Event.Number, cfg.Event.HeadRepoFullName)
+		return Result{SkippedFork: true}, nil
+	}
+
+	files, err := gh.ListPRFiles(ctx, cfg.Event.RepoFullName, cfg.Event.Number)
+	if err != nil {
+		return Result{}, fmt.Errorf("list pull request files: %w", err)
+	}
+	matched := MatchApps(cfg.Apps, files)
+	if len(matched) == 0 {
+		// Only update if an earlier push had posted a cost comment; otherwise stay silent.
+		_, found, err := gh.FindComment(ctx, cfg.Event.RepoFullName, cfg.Event.Number)
+		if err != nil {
+			return Result{}, fmt.Errorf("check existing comment: %w", err)
+		}
+		if !found {
+			logf("No configured applications matched %d changed file(s); nothing to comment", len(files))
+			return Result{}, nil
+		}
+		body := RenderComment(CommentInput{
+			BaseSHA: cfg.Event.BaseSHA,
+			HeadSHA: cfg.Event.HeadSHA,
+			Figures: cfg.Figures,
+		})
+		id, err := gh.UpsertComment(ctx, cfg.Event.RepoFullName, cfg.Event.Number, body)
+		if err != nil {
+			return Result{}, fmt.Errorf("update pull request comment: %w", err)
+		}
+		return Result{CommentID: id, CommentBody: body}, nil
+	}
+
+	var estimates []AppEstimate
+	var skipped []SkippedApp
+	var totalChange float64
+
+	for _, app := range matched {
+		est, skip := estimateApp(ctx, argocd, app, cfg.Event.BaseSHA, cfg.Event.HeadSHA, logf)
+		if skip != nil {
+			skipped = append(skipped, *skip)
+			continue
+		}
+		estimates = append(estimates, est)
+		totalChange += est.Cost.MonthlyChange
+	}
+
+	body := RenderComment(CommentInput{
+		BaseSHA: cfg.Event.BaseSHA,
+		HeadSHA: cfg.Event.HeadSHA,
+		Figures: cfg.Figures,
+		Apps:    estimates,
+		Skipped: skipped,
+	})
+	id, err := gh.UpsertComment(ctx, cfg.Event.RepoFullName, cfg.Event.Number, body)
+	if err != nil {
+		return Result{}, fmt.Errorf("post pull request comment: %w", err)
+	}
+	return Result{
+		AppsMatched:   len(matched),
+		AppsEstimated: len(estimates),
+		MonthlyChange: totalChange,
+		CommentID:     id,
+		CommentBody:   body,
+	}, nil
+}
+
+func estimateApp(ctx context.Context, argocd ArgoCD, app models.AppRef, baseSHA, headSHA string, logf func(string, ...any)) (AppEstimate, *SkippedApp) {
+	info, err := argocd.GetApplication(ctx, app)
+	if err != nil {
+		logf("Skipping %s: failed to read Application: %v", app, err)
+		return AppEstimate{}, &SkippedApp{App: app, Reason: "could not be read from Argo CD: " + inlineCode(err.Error())}
+	}
+
+	baseManifests, err := argocd.GetManifests(ctx, app, baseSHA)
+	if err != nil {
+		logf("Skipping %s: failed to render base manifests: %v", app, err)
+		return AppEstimate{}, &SkippedApp{App: app, Reason: "its rendered manifests could not be read: " + inlineCode(err.Error())}
+	}
+	headManifests, err := argocd.GetManifests(ctx, app, headSHA)
+	if err != nil {
+		logf("Skipping %s: failed to render head manifests: %v", app, err)
+		return AppEstimate{}, &SkippedApp{App: app, Reason: "its rendered manifests could not be read: " + inlineCode(err.Error())}
+	}
+
+	baseWorkloads, err := ExtractWorkloads(baseManifests)
+	if err != nil {
+		logf("Skipping %s: failed to parse base manifests: %v", app, err)
+		return AppEstimate{}, &SkippedApp{App: app, Reason: "its rendered manifests could not be parsed: " + inlineCode(err.Error())}
+	}
+	headWorkloads, err := ExtractWorkloads(headManifests)
+	if err != nil {
+		logf("Skipping %s: failed to parse head manifests: %v", app, err)
+		return AppEstimate{}, &SkippedApp{App: app, Reason: "its rendered manifests could not be parsed: " + inlineCode(err.Error())}
+	}
+
+	cost, err := argocd.EstimateChange(ctx, app, info.Project, models.ChangeRequest{
+		Base: baseWorkloads,
+		Head: headWorkloads,
+	})
+	if err != nil {
+		logf("Skipping %s: failed to estimate change cost: %v", app, err)
+		return AppEstimate{}, &SkippedApp{App: app, Reason: "its cost change could not be estimated: " + inlineCode(err.Error())}
+	}
+	if cost.NotEstimated != "" {
+		return AppEstimate{}, &SkippedApp{App: app, Reason: cost.NotEstimated}
+	}
+
+	var budget *float64
+	if raw, ok := info.Annotations[BudgetAnnotation]; ok {
+		if amount, valid := ParseBudget(raw); valid {
+			budget = &amount
+		}
+	}
+	return AppEstimate{App: app, Cost: cost, Budget: budget}, nil
+}
