@@ -50,6 +50,7 @@ func TestParseApps_Errors(t *testing.T) {
 		{"empty string", "shop:web: ''", "empty path pattern"},
 		{"non-string entry", "shop:web: [123]", "must be a string"},
 		{"non-list value", "shop:web: 42", "string or list"},
+		{"malformed glob", "shop:web: apps/[prod/**", "invalid path pattern"},
 	}
 
 	for _, tc := range cases {

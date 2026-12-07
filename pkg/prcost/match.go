@@ -83,6 +83,9 @@ func parsePatterns(ref models.AppRef, v any) ([]string, error) {
 		if p == "" {
 			return nil, fmt.Errorf("application %q has an empty path pattern", ref)
 		}
+		if err := validatePattern(p); err != nil {
+			return nil, fmt.Errorf("application %q has invalid path pattern %q: %w", ref, p, err)
+		}
 		return []string{p}, nil
 	case []any:
 		if len(val) == 0 {
@@ -98,12 +101,31 @@ func parsePatterns(ref models.AppRef, v any) ([]string, error) {
 			if s == "" {
 				return nil, fmt.Errorf("application %q has an empty path pattern", ref)
 			}
+			if err := validatePattern(s); err != nil {
+				return nil, fmt.Errorf("application %q has invalid path pattern %q: %w", ref, s, err)
+			}
 			out = append(out, s)
 		}
 		return out, nil
 	default:
 		return nil, fmt.Errorf("application %q paths must be a string or list of strings", ref)
 	}
+}
+
+func validatePattern(pattern string) error {
+	p := normalizePath(pattern)
+	if strings.HasSuffix(p, "/") {
+		p += "**"
+	}
+	for seg := range strings.SplitSeq(p, "/") {
+		if seg == "**" {
+			continue
+		}
+		if _, err := path.Match(seg, ""); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // MatchApps returns the configured applications whose path patterns match at least one changed file,

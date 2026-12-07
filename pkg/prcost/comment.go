@@ -73,9 +73,12 @@ func RenderComment(in CommentInput) string {
 	b.WriteString("\n### Cost of this pull request\n\n")
 
 	if len(priced) == 0 {
-		if len(in.Apps) == 0 && len(in.Skipped) > 0 {
+		switch {
+		case len(in.Apps) == 0 && len(in.Skipped) > 0:
 			b.WriteString("Could not estimate the cost of this pull request.\n\n")
-		} else {
+		case len(in.Skipped) > 0:
+			b.WriteString("No cost change detected in the estimated applications; other applications could not be estimated.\n\n")
+		default:
 			b.WriteString("No change to resource requests or replicas, so no change in cost is expected.\n\n")
 		}
 	} else {
@@ -401,10 +404,7 @@ func formatCPU(cores float64) string {
 	if cores < 1 {
 		return fmt.Sprintf("%.0fm", math.Round(cores*1000))
 	}
-	if math.Abs(cores-math.Round(cores)) < 1e-6 {
-		return fmt.Sprintf("%.0f", math.Round(cores))
-	}
-	return fmt.Sprintf("%.2g", cores)
+	return strconv.FormatFloat(math.Round(cores*100)/100, 'f', -1, 64)
 }
 
 func formatMemory(bytes float64) string {

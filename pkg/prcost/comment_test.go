@@ -104,6 +104,27 @@ func TestRenderComment_NoChangesAndNewWorkloads(t *testing.T) {
 	assert.Contains(t, allFailed, "Could not estimate the cost of this pull request.")
 	assert.NotContains(t, allFailed, "No change to resource requests or replicas")
 
+	// When one matched app had no changes and another failed, qualify the headline accurately.
+	mixedEmptyAndFailed := RenderComment(CommentInput{
+		BaseSHA: "1111111",
+		HeadSHA: "2222222",
+		Figures: FiguresFull,
+		Apps: []AppEstimate{
+			{App: models.AppRef{Namespace: "shop", Name: "checkout"}, Cost: models.ChangeCost{}},
+		},
+		Skipped: []SkippedApp{
+			{App: models.AppRef{Namespace: "shop", Name: "legacy"}, Reason: "could not be read from Argo CD: `HTTP 404`"},
+		},
+	})
+	assert.Contains(t, mixedEmptyAndFailed, "No cost change detected in the estimated applications; other applications could not be estimated.")
+	assert.NotContains(t, mixedEmptyAndFailed, "so no change in cost is expected")
+
+	assert.Equal(t, "500m", formatCPU(0.5))
+	assert.Equal(t, "1", formatCPU(1.0))
+	assert.Equal(t, "1.25", formatCPU(1.25))
+	assert.Equal(t, "10.5", formatCPU(10.5))
+	assert.Equal(t, "100.5", formatCPU(100.5))
+
 	// When CurrentMonthly is nil (no stored baseline), keep Now, After, and Budget unknown ("—").
 	noBaseline := RenderComment(CommentInput{
 		BaseSHA: "1111111",
