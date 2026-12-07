@@ -151,7 +151,8 @@ func TestRenderComment_NoChangesAndNewWorkloads(t *testing.T) {
 			},
 		},
 	})
-	assert.Contains(t, noBaseline, "| `team-b:reports` | — | — | **+$80.00** | — |")
+	assert.Contains(t, noBaseline, "| `team-b:reports` | — | — | **+$80.00** (partial) | — |")
+	assert.Contains(t, noBaseline, "**+$80.00 a month** (partial — some workloads could not be priced) across 1 application.")
 	assert.NotContains(t, noBaseline, "[!WARNING]")
 	assert.NotContains(t, noBaseline, "[!CAUTION]")
 	assert.Contains(t, noBaseline, "New: 1 replica, 500m CPU, 1Gi")
@@ -190,8 +191,30 @@ func TestRenderComment_PartialEstimateKeepsTotalsUnknown(t *testing.T) {
 			},
 		}},
 	})
-	assert.Contains(t, out, "| `shop:checkout` | $400.00 | — | **+$10.00** | — |")
+	assert.Contains(t, out, "**+$10.00 a month** (partial — some workloads could not be priced) across 1 application.")
+	assert.Contains(t, out, "| `shop:checkout` | $400.00 | — | **+$10.00** (partial) | — |")
 	assert.NotContains(t, out, "Within budget")
+
+	// When no workloads in the PR were priced at all, never show $0.00.
+	nonePriced := RenderComment(CommentInput{
+		BaseSHA: "1111111",
+		HeadSHA: "2222222",
+		Figures: FiguresFull,
+		Apps: []AppEstimate{{
+			App:    models.AppRef{Namespace: "shop", Name: "checkout"},
+			Budget: new(450.0),
+			Cost: models.ChangeCost{
+				Scope:          models.ScopeApplication,
+				CurrentMonthly: new(400.0),
+				Workloads: []models.WorkloadChange{
+					{Kind: "DaemonSet", Name: "agent", Change: models.WorkloadAdded, Basis: models.BasisNone, MonthlyChange: nil},
+				},
+			},
+		}},
+	})
+	assert.Contains(t, nonePriced, "Could not price the changed workloads across 1 application.")
+	assert.Contains(t, nonePriced, "| `shop:checkout` | $400.00 | — | Not priced | — |")
+	assert.NotContains(t, nonePriced, "$0.00")
 }
 
 func TestRenderComment_TruncatesLargeDetailsWithinGitHubLimit(t *testing.T) {

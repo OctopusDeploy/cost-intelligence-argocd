@@ -49,8 +49,10 @@ type CommentInput struct {
 
 type evaluatedApp struct {
 	AppEstimate
-	after  *float64
-	budget *BudgetStatus
+	pricedCount int
+	complete    bool
+	after       *float64
+	budget      *BudgetStatus
 }
 
 // RenderComment renders Layout A of the pull request cost comment in GitHub-flavoured Markdown.
@@ -86,17 +88,32 @@ func RenderComment(in CommentInput) string {
 		if len(priced) > 1 {
 			noun = "applications"
 		}
-		fmt.Fprintf(&b, "**%s a month** across %d %s.\n\n", formatSignedMoney(total), len(priced), noun)
+		var totalPricedWorkloads int
+		allComplete := true
+		for _, a := range priced {
+			totalPricedWorkloads += a.pricedCount
+			if !a.complete {
+				allComplete = false
+			}
+		}
+		switch {
+		case totalPricedWorkloads == 0:
+			fmt.Fprintf(&b, "Could not price the changed workloads across %d %s.\n\n", len(priced), noun)
+		case !allComplete:
+			fmt.Fprintf(&b, "**%s a month** (partial — some workloads could not be priced) across %d %s.\n\n", formatSignedMoney(total), len(priced), noun)
+		default:
+			fmt.Fprintf(&b, "**%s a month** across %d %s.\n\n", formatSignedMoney(total), len(priced), noun)
+		}
 
 		if full {
 			b.WriteString("| Application | Now | After this PR | Change | Budget |\n")
 			b.WriteString("|:--|:--|--:|--:|:--|\n")
 			for _, a := range priced {
-				fmt.Fprintf(&b, "| `%s` | %s | %s | **%s** | %s |\n",
+				fmt.Fprintf(&b, "| `%s` | %s | %s | %s | %s |\n",
 					sanitizeInline(a.App.String()),
 					nowCell(a),
 					afterCell(a),
-					formatSignedMoney(a.Cost.MonthlyChange),
+					changeCell(a),
 					budgetCell(a, true),
 				)
 			}
@@ -104,9 +121,9 @@ func RenderComment(in CommentInput) string {
 			b.WriteString("| Application | Change | Budget |\n")
 			b.WriteString("|:--|--:|:--|\n")
 			for _, a := range priced {
-				fmt.Fprintf(&b, "| `%s` | **%s** | %s |\n",
+				fmt.Fprintf(&b, "| `%s` | %s | %s |\n",
 					sanitizeInline(a.App.String()),
-					formatSignedMoney(a.Cost.MonthlyChange),
+					changeCell(a),
 					budgetCell(a, false),
 				)
 			}
@@ -157,10 +174,21 @@ func allWorkloadsPriced(cost models.ChangeCost) bool {
 }
 
 func evaluateApp(a AppEstimate) evaluatedApp {
-	ev := evaluatedApp{AppEstimate: a}
+	pricedCount := 0
+	for _, w := range a.Cost.Workloads {
+		if w.MonthlyChange != nil {
+			pricedCount++
+		}
+	}
+	complete := allWorkloadsPriced(a.Cost)
+	ev := evaluatedApp{
+		AppEstimate: a,
+		pricedCount: pricedCount,
+		complete:    complete,
+	}
 	// Only project "After this PR" and evaluate budget when both a stored baseline exists and every
 	// changed workload was priced; a partial subtotal could falsely report "Within budget".
-	if a.Cost.CurrentMonthly != nil && allWorkloadsPriced(a.Cost) {
+	if a.Cost.CurrentMonthly != nil && complete {
 		after := math.Max(0, *a.Cost.CurrentMonthly+a.Cost.MonthlyChange)
 		ev.after = &after
 		if a.Budget != nil {
@@ -169,6 +197,16 @@ func evaluateApp(a AppEstimate) evaluatedApp {
 		}
 	}
 	return ev
+}
+
+func changeCell(a evaluatedApp) string {
+	if a.pricedCount == 0 {
+		return "Not priced"
+	}
+	if !a.complete {
+		return fmt.Sprintf("**%s** (partial)", formatSignedMoney(a.Cost.MonthlyChange))
+	}
+	return fmt.Sprintf("**%s**", formatSignedMoney(a.Cost.MonthlyChange))
 }
 
 func nowCell(a evaluatedApp) string {
