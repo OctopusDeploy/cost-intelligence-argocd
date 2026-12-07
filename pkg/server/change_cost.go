@@ -18,6 +18,9 @@ import (
 // maxChangeCostBytes bounds a change's body: 500 workloads a side with a few containers each fit.
 const maxChangeCostBytes = 1 << 20
 
+// errNoApplications is why a change can't be priced outside a cluster: nothing lists the Applications.
+var errNoApplications = errors.New("no Argo CD Application lister: the service runs outside a cluster")
+
 // notEstimatedRemote is why an application deploying to another cluster gets no estimate.
 const notEstimatedRemote = "deploys to another cluster, which this service does not measure"
 
@@ -72,6 +75,10 @@ func (s *CostAPIServer) handlePostChangeCost(w http.ResponseWriter, r *http.Requ
 		writeError(w, r, http.StatusBadRequest, "invalid namespace: "+target.Namespace)
 		return
 	}
+	if err := changecost.ValidateFor(req, target.Namespace); err != nil {
+		writeError(w, r, http.StatusBadRequest, "invalid change: "+err.Error())
+		return
+	}
 
 	target.Containers, err = s.opencostCli.GetContainerAllocations(r.Context(), target.Namespace)
 	if err != nil {
@@ -115,7 +122,7 @@ func (s *CostAPIServer) changeTarget(ctx context.Context, app models.AppRef, rec
 		in.App = record.MeasuredResources()
 	}
 	if s.applications == nil {
-		return in, false, nil
+		return changecost.Input{}, false, errNoApplications
 	}
 	apps, err := s.applications.List(ctx)
 	if err != nil {

@@ -74,12 +74,20 @@ func (o *changeCostOpenCost) asked() []string {
 	return slices.Clone(o.aggregates)
 }
 
+// listedRedis is the live redis Application: it deploys to argocd on this cluster.
+var listedRedis = WithApplications(stubApplications{apps: []exporter.Application{{
+	Ref:         models.AppRef{Namespace: "argocd", Name: "redis"},
+	Destination: exporter.Destination{Server: exporter.LocalServer, Namespace: "argocd"},
+	Workloads:   redisControllers,
+}}})
+
+// newChangeCostServer lists the live redis Application unless opts give other Applications.
 func newChangeCostServer(t *testing.T, record *models.CostActual, recordErr error, oc *changeCostOpenCost, opts ...Option) *CostAPIServer {
 	t.Helper()
 	store := &mockStorage{getLatestActualFn: func(context.Context, models.AppRef) (*models.CostActual, error) {
 		return record, recordErr
 	}}
-	return newScopedTestServer(t, store, oc.serve, opts...)
+	return newScopedTestServer(t, store, oc.serve, append([]Option{listedRedis}, opts...)...)
 }
 
 func postChange(t *testing.T, srv *CostAPIServer, body string) (*models.ChangeCost, int, string) {
@@ -123,7 +131,7 @@ func TestHandlePostChangeCost_NoBaselineFromANamespaceRecord(t *testing.T) {
 	assert.Equal(t, models.ScopeNamespace, got.Scope)
 	assert.Nil(t, got.CurrentMonthly, "a namespace's cost is no baseline for one application's change")
 	require.Len(t, got.Workloads, 1)
-	assert.Equal(t, models.BasisNamespace, got.Workloads[0].Basis, "without its controllers no pod is known to be the app's")
+	assert.Equal(t, models.BasisMeasured, got.Workloads[0].Basis, "the live Application, not the record, says which pods are its")
 }
 
 func TestHandlePostChangeCost_FallsBackToTheClusterRate(t *testing.T) {
@@ -165,7 +173,6 @@ func TestHandlePostChangeCost_NotFoundWithoutARecordOrAnApplication(t *testing.T
 	t.Parallel()
 
 	for name, opts := range map[string][]Option{
-		"no lister":            nil,
 		"not in Argo CD":       {WithApplications(stubApplications{})},
 		"no destination given": {WithApplications(stubApplications{apps: []exporter.Application{{Ref: models.AppRef{Namespace: "argocd", Name: "redis"}}}})},
 	} {
@@ -180,6 +187,37 @@ func TestHandlePostChangeCost_NotFoundWithoutARecordOrAnApplication(t *testing.T
 			assert.Empty(t, oc.asked())
 		})
 	}
+}
+
+func TestHandlePostChangeCost_UnavailableWithoutTheApplications(t *testing.T) {
+	t.Parallel()
+
+	// Outside a cluster nothing lists the Applications, and a record alone can't show that redis still
+	// deploys here or which pods are still its.
+	oc := &changeCostOpenCost{}
+	srv := newChangeCostServer(t, redisRecord("r1", 9.55, 0.63, true), nil, oc, WithApplications(nil))
+
+	_, code, body := postChange(t, srv, redisScaledUp)
+
+	assert.Equal(t, http.StatusServiceUnavailable, code, body)
+	assert.Empty(t, oc.asked())
+}
+
+func TestHandlePostChangeCost_RejectsAWorkloadListedTwiceInTheApplicationsNamespace(t *testing.T) {
+	t.Parallel()
+
+	twice := `{"base": [], "head": [
+	  {"kind": "Deployment", "name": "redis", "containers": [{"name": "redis", "requests": {"cpuCores": 0.5, "memoryBytes": 1073741824}}]},
+	  {"kind": "Deployment", "name": "redis", "namespace": "argocd", "containers": [{"name": "redis", "requests": {"cpuCores": 0.5, "memoryBytes": 1073741824}}]}
+	]}`
+	oc := &changeCostOpenCost{}
+	srv := newChangeCostServer(t, redisRecord("r1", 9.55, 0.63, true), nil, oc)
+
+	_, code, body := postChange(t, srv, twice)
+
+	assert.Equal(t, http.StatusBadRequest, code, body)
+	assert.Contains(t, body, "twice")
+	assert.Empty(t, oc.asked())
 }
 
 func TestHandlePostChangeCost_ApplicationsOnAnotherClusterAreNotEstimated(t *testing.T) {
@@ -364,7 +402,7 @@ func TestHandlePostChangeCost_LeavesTheStoredEstimate(t *testing.T) {
 		},
 		saveCloudEstimateFn: func(context.Context, models.AppRef, *models.CloudServiceEstimate) error { writes++; return nil },
 	}
-	srv := newScopedTestServer(t, store, (&changeCostOpenCost{}).serve)
+	srv := newScopedTestServer(t, store, (&changeCostOpenCost{}).serve, listedRedis)
 
 	rr := doRequest(t, srv, http.MethodPost, changeCostPath, []byte(redisScaledUp))
 

@@ -52,25 +52,42 @@ type Input struct {
 
 // Validate rejects a change that can't be priced or is larger than any application's.
 func Validate(req models.ChangeRequest) error {
-	for _, side := range []struct {
-		name      string
-		workloads []models.WorkloadSpec
-	}{{"base", req.Base}, {"head", req.Head}} {
+	for _, side := range sides(req) {
 		if len(side.workloads) > MaxWorkloads {
 			return fmt.Errorf("%s lists more than %d workloads", side.name, MaxWorkloads)
 		}
-		seen := map[string]bool{}
 		for _, w := range side.workloads {
 			if err := validateWorkload(w); err != nil {
 				return fmt.Errorf("%s: %w", side.name, err)
 			}
-			if seen[key(w, w.Namespace)] {
+		}
+	}
+	return ValidateFor(req, "")
+}
+
+// ValidateFor rejects a workload listed twice on one side once those that name no namespace take
+// namespace, the application's, as Price pairs them.
+func ValidateFor(req models.ChangeRequest, namespace string) error {
+	for _, side := range sides(req) {
+		seen := map[string]bool{}
+		for _, w := range side.workloads {
+			k := key(w, cmp.Or(w.Namespace, namespace))
+			if seen[k] {
 				return fmt.Errorf("%s lists %s %q twice", side.name, w.Kind, w.Name)
 			}
-			seen[key(w, w.Namespace)] = true
+			seen[k] = true
 		}
 	}
 	return nil
+}
+
+type side struct {
+	name      string
+	workloads []models.WorkloadSpec
+}
+
+func sides(req models.ChangeRequest) []side {
+	return []side{{"base", req.Base}, {"head", req.Head}}
 }
 
 func validateWorkload(w models.WorkloadSpec) error {
@@ -120,7 +137,7 @@ func NamespaceRate(containers []models.ContainerAllocation) (models.Rate, bool) 
 	return rateOf(containers)
 }
 
-// Price estimates the monthly cost of a change, which Validate has accepted. Workloads come in head's
+// Price estimates the monthly cost of a change, which Validate and ValidateFor have accepted. Workloads come in head's
 // order, then those only base has; those whose requests and pods do not change are left out.
 func Price(req models.ChangeRequest, in Input) models.ChangeCost {
 	out := models.ChangeCost{Workloads: []models.WorkloadChange{}, Skipped: []models.SkippedWorkload{}}
@@ -194,10 +211,15 @@ func price(p pair, in Input, nsRate models.Rate, nsRated bool) (models.WorkloadC
 	kind := strings.ToLower(spec.Kind)
 	m := measure(*spec, in)
 	// An autoscaled side that has not run starts from the replicas head declares, so a change to the
-	// replicas alone, which the autoscaler overrides, is not priced.
+	// replicas alone, which the autoscaler overrides, is not priced. When head removes the autoscaler,
+	// base starts from its own.
 	m.declared = *replicas(spec)
+	mBefore := m
+	if p.before != nil && (p.after == nil || !p.after.Autoscaled) {
+		mBefore.declared = *replicas(p.before)
+	}
 
-	before, after := state(p.before, kind, m), state(p.after, kind, m)
+	before, after := state(p.before, kind, mBefore), state(p.after, kind, m)
 	if before != nil && after != nil && same(before, after) {
 		return models.WorkloadChange{}, false
 	}

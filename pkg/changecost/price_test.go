@@ -204,6 +204,13 @@ func TestPrice(t *testing.T) {
 			change: models.WorkloadChanged, basis: models.BasisNamespace, monthly: new(0.0125 * 720), autoscaled: true,
 		},
 		{
+			// Its autoscaler is removed, and it has not run: base's replicas as declared, then head's.
+			name:   "an autoscaler removed from a workload that has not run",
+			base:   []models.WorkloadSpec{{Kind: "Deployment", Name: "checkout-worker", Replicas: new(2), Autoscaled: true, Containers: []models.ContainerSpec{container("worker", 0.25, 0.25)}}},
+			head:   []models.WorkloadSpec{deployment("checkout-worker", new(3), container("worker", 0.25, 0.25))},
+			change: models.WorkloadChanged, basis: models.BasisNamespace, monthly: new(0.0125 * 720),
+		},
+		{
 			// OpenCost rounds each allocation to five decimals: core-hours with no cost are no rate of $0.
 			name: "runs whose cost rounded to nothing fall back to the namespace's rate",
 			base: []models.WorkloadSpec{deployment("checkout-api", new(1), api)},
@@ -449,4 +456,21 @@ func TestValidate(t *testing.T) {
 			assert.Contains(t, err.Error(), tc.want)
 		})
 	}
+}
+
+func TestValidateFor(t *testing.T) {
+	t.Parallel()
+
+	// One workload, once without a namespace and once with the application's.
+	req := models.ChangeRequest{Head: []models.WorkloadSpec{
+		deployment("checkout-api", new(1), container("api", 0.5, 1)),
+		{Kind: "Deployment", Name: "checkout-api", Namespace: "shop", Replicas: new(2), Containers: []models.ContainerSpec{container("api", 0.5, 1)}},
+	}}
+	require.NoError(t, Validate(req), "the two are told apart until the application's namespace is known")
+
+	err := ValidateFor(req, "shop")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "twice")
+
+	assert.NoError(t, ValidateFor(req, "other"), "in another namespace they are two workloads")
 }
