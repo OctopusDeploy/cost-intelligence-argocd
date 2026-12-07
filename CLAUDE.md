@@ -53,6 +53,7 @@ sync-succeeded event → Argo CD Notifications
 | `pkg/telemetry` | Each API replica's own Prometheus metrics (requests, webhooks, measurements, OpenCost and DB calls, history runs); nil-safe |
 | `pkg/exporter` | Singleton exporter: lists Applications live, measures each namespace over the last hour, exports each app's cost per hour |
 | `pkg/rightsizing` | VPA recommendations (`KubeLister`) priced from OpenCost (`Recommend`) |
+| `pkg/changecost` | Prices a proposed change to an app's workloads (base and head, from CI) at the rates OpenCost measured; stores nothing |
 
 ## Design rules
 
@@ -80,6 +81,8 @@ These are the invariants most likely to be broken by a well-meant change.
 **Daily history.** OpenCost keeps only the days its Prometheus retains, so `history.Recorder` stores each app's cost per UTC day in `cost_daily` (progress in `cost_daily_progress`). Days are stored with their scope and never served in another. `DAILY_HISTORY_DAYS` (default 400, `0` = off) bounds retention.
 
 **Rightsizing.** `/rightsizing` reads `VerticalPodAutoscaler`s in the app's namespace and matches them to the app's controllers. Only a VPA in `Off` mode is advice, and only once its recommendation has a day of history (`minHistory`; before that the workload is `learning`). Current requests and savings come from OpenCost's per-container allocations, not manifests. Requests only; limits are never suggested. Without the VPA API, permission or an in-cluster config the answer is `available: false`.
+
+**Change cost.** `POST /{appName}/change-cost` takes the workloads an app's manifests render at a base and a head revision (a pull request) and prices the difference; it writes nothing. Base is compared with head, never with live state. A workload is priced at the rate its own pods were charged, else the namespace's average (`changecost.NamespaceRate`), else the cluster's (`GetClusterRate`), billed at the larger of request and measured use and projected over `opencost.MonthHours`. Only pods the app owns (the live Application's workloads, and its destination namespace when it names one; the record's only when the Application isn't listed) show a workload's use; the namespace and resources never come from the caller, and the route fails with 503 when the Applications can't be listed, outside a cluster too. Workloads that name no namespace take the app's before duplicates are checked. Costs that are zero or negative set no rate. Autoscaled workloads and DaemonSets run the pods measured over the period their runs cover (a rollout replaces pods, it does not add them); Jobs and CronJobs the pods measured over the day. An app deploying to another cluster gets `notEstimated`; a namespace-scope record gives no `currentMonthly`.
 
 **Prometheus metrics** ([docs/metrics.md](docs/metrics.md)). Each API replica serves its own health on `METRICS_PORT` (9102), never on the API port, which trusts proxy headers; the NetworkPolicy admits only `metrics.allowedFrom` there.
 - Application cost comes from one exporter Deployment (`MODE=exporter`, 1 replica, `Recreate`), never from API replicas, whose identical series would multiply sums.

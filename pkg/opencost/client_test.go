@@ -1044,11 +1044,13 @@ func TestDayWindow(t *testing.T) {
 func TestGetContainerAllocations_OneEntryPerContainerOfEachPod(t *testing.T) {
 	t.Parallel()
 
+	day := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
 	var query url.Values
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query = r.URL.Query()
 		_ = json.NewEncoder(w).Encode(AllocationResponse{Code: 200, Data: []map[string]AllocationData{{
 			"web-1/web": {
+				Start: day, End: day.Add(24 * time.Hour),
 				Minutes: 1440, CPUCoreRequestAverage: 0.5, CPUCoreUsageAverage: 0.05, CPUCoreHours: 12, CPUCost: 0.38,
 				RAMByteRequestAverage: 1 << 30, RAMByteUsageAverage: 300 << 20, RAMByteLimitAverage: 512 << 20, RAMByteHours: 24 << 30, RAMCost: 0.1,
 				Properties: AllocationProperties{Pod: "web-1", Container: "web", ControllerKind: "deployment", Controller: "web"},
@@ -1070,10 +1072,65 @@ func TestGetContainerAllocations_OneEntryPerContainerOfEachPod(t *testing.T) {
 	assert.InDelta(t, 12, got[0].Hours, 1e-9)
 	web := got[1]
 	assert.Equal(t, models.ContainerAllocation{
-		Pod: "web-1", Container: "web", ControllerKind: "deployment", Controller: "web", Hours: 24,
+		Pod: "web-1", Container: "web", ControllerKind: "deployment", Controller: "web", Hours: 24, Start: day, End: day.Add(24 * time.Hour),
 		CPURequestCores: 0.5, CPUUsageCores: 0.05, RAMRequestBytes: 1 << 30, RAMUsageBytes: 300 << 20, RAMLimitBytes: 512 << 20,
 		CPUCoreHours: 12, RAMByteHours: 24 << 30, CPUCost: 0.38, RAMCost: 0.1,
 	}, web)
+}
+
+func TestGetClusterRate_AveragesWhatEveryNamespaceWasCharged(t *testing.T) {
+	t.Parallel()
+
+	var query url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query = r.URL.Query()
+		_ = json.NewEncoder(w).Encode(AllocationResponse{Code: 200, Data: []map[string]AllocationData{{
+			"shop":     {CPUCoreHours: 30, CPUCost: 0.9, RAMByteHours: 60 << 30, RAMCost: 0.3},
+			"payments": {CPUCoreHours: 10, CPUCost: 0.7, RAMByteHours: 40 << 30, RAMCost: 0.7},
+			"refunds":  {CPUCoreHours: 10, CPUCost: -0.7, RAMByteHours: 40 << 30, RAMCost: 0.7},
+			"__idle__": {CPUCoreHours: 100, CPUCost: 9, RAMByteHours: 100 << 30, RAMCost: 9},
+		}}})
+	}))
+	defer srv.Close()
+
+	rate, ok, err := NewClient(srv.URL, 5*time.Second, nil).GetClusterRate(context.Background())
+
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "namespace", query.Get("aggregate"))
+	assert.Empty(t, query.Get("filter"))
+	assert.InDelta(t, 1.6/40, rate.CPUPerCoreHour, 1e-12, "idle cost and a negative cost are no workload's rate")
+	assert.InDelta(t, 0.01, rate.RAMPerByteHour*(1<<30), 1e-12)
+}
+
+func TestGetClusterRate_NotKnownWhenNothingWasCharged(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(AllocationResponse{Code: 200, Data: []map[string]AllocationData{{
+			"__idle__": {CPUCost: 5},
+			"shop":     {CPUCoreHours: 10, RAMByteHours: 10 << 30, RAMCost: 0.01},
+		}}})
+	}))
+	defer srv.Close()
+
+	_, ok, err := NewClient(srv.URL, 5*time.Second, nil).GetClusterRate(context.Background())
+
+	require.NoError(t, err)
+	assert.False(t, ok)
+}
+
+func TestGetClusterRate_ReportsAFailedRequest(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer srv.Close()
+
+	_, _, err := NewClient(srv.URL, 5*time.Second, nil).GetClusterRate(context.Background())
+
+	require.Error(t, err)
 }
 
 // ---- GetClusterOverhead ----
