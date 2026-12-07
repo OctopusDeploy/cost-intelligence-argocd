@@ -1,19 +1,19 @@
 {
   "repository": "OctopusDeploy/cost-intelligence-argocd",
   "default_branch": "main",
-  "from": "2026-09-02",
-  "to": "2026-11-30",
-  "pull_requests": 148,
+  "from": "2026-09-09",
+  "to": "2026-12-07",
+  "pull_requests": 158,
   "totals": {
-    "landed": 92,
-    "reviewed": 1,
-    "reviewed_with_feedback": 1,
+    "landed": 101,
+    "reviewed": 2,
+    "reviewed_with_feedback": 2,
     "commented": 0,
-    "merged": 92,
+    "merged": 101,
     "triaged": 0,
-    "maintenance": 35,
-    "authoring_weight": 155,
-    "reviewing_weight": 6
+    "maintenance": 41,
+    "authoring_weight": 179,
+    "reviewing_weight": 12
   },
   "size": {
     "buckets": [
@@ -27,57 +27,70 @@
         "name": "S",
         "max": 50,
         "weight": 1,
-        "landed": 33
+        "landed": 34
       },
       {
         "name": "M",
         "max": 250,
         "weight": 2,
-        "landed": 25
+        "landed": 26
       },
       {
         "name": "L",
         "weight": 3,
-        "landed": 22
+        "landed": 29
       }
     ],
-    "changed_lines": 20495,
-    "excluded_lines": 43,
-    "counted_lines": 20452,
+    "changed_lines": 26463,
+    "excluded_lines": 2040,
+    "counted_lines": 24423,
     "unsized": 0,
     "review_feedback_multiplier": 2
   },
   "people": [
     {
       "login": "ppapapetrou76",
-      "landed": 92,
-      "reviewed": 1,
-      "reviewed_with_feedback": 1,
+      "landed": 100,
+      "reviewed": 2,
+      "reviewed_with_feedback": 2,
       "commented": 0,
-      "merged": 92,
+      "merged": 101,
       "triaged": 0,
-      "maintenance": 35,
-      "total": 185,
-      "authoring_weight": 155,
-      "reviewing_weight": 6
+      "maintenance": 41,
+      "total": 203,
+      "authoring_weight": 176,
+      "reviewing_weight": 12
+    },
+    {
+      "login": "qmugnier",
+      "landed": 1,
+      "reviewed": 0,
+      "reviewed_with_feedback": 0,
+      "commented": 0,
+      "merged": 0,
+      "triaged": 0,
+      "maintenance": 0,
+      "total": 1,
+      "authoring_weight": 3,
+      "reviewing_weight": 0
     }
   ],
   "components": [
     {
       "name": "docs",
-      "landed": 29,
-      "touched": 67,
+      "landed": 31,
+      "touched": 73,
       "authors": 1,
       "landed_by": [
         {
           "login": "ppapapetrou76",
-          "landed": 29
+          "landed": 31
         }
       ],
       "median_time_to_merge_hours": 0.1,
-      "opened": 29,
+      "opened": 31,
       "median_first_response_hours": null,
-      "no_response": 29,
+      "no_response": 31,
       "reviews": 0,
       "reviewer_count": 0,
       "top_reviewer": "",
@@ -88,20 +101,24 @@
     },
     {
       "name": "pkg",
-      "landed": 17,
-      "touched": 20,
-      "authors": 1,
+      "landed": 18,
+      "touched": 22,
+      "authors": 2,
       "landed_by": [
         {
           "login": "ppapapetrou76",
           "landed": 17
+        },
+        {
+          "login": "qmugnier",
+          "landed": 1
         }
       ],
       "median_time_to_merge_hours": 0.2,
-      "opened": 20,
-      "median_first_response_hours": 145.4,
+      "opened": 21,
+      "median_first_response_hours": 217.9,
       "no_response": 19,
-      "reviews": 1,
+      "reviews": 2,
       "reviewer_count": 1,
       "top_reviewer": "ppapapetrou76",
       "top_reviewer_share": 1,
@@ -109,27 +126,27 @@
       "reviewers": [
         {
           "login": "ppapapetrou76",
-          "reviews": 1
+          "reviews": 2
         }
       ],
       "waiting": [
         {
-          "number": 148,
-          "title": "feat: Kubecost provider, multi-cluster and volume attribution (backend)",
-          "author": "qmugnier",
-          "created_at": "2026-11-18T07:36:46Z"
+          "number": 163,
+          "title": "feat: estimate the monthly cost of a proposed change to an application",
+          "author": "ppapapetrou76",
+          "created_at": "2026-12-04T15:13:52Z"
         }
       ]
     },
     {
       "name": "(root files)",
-      "landed": 15,
-      "touched": 64,
+      "landed": 16,
+      "touched": 72,
       "authors": 1,
       "landed_by": [
         {
           "login": "ppapapetrou76",
-          "landed": 15
+          "landed": 16
         }
       ],
       "median_time_to_merge_hours": 0.2,
@@ -142,79 +159,35 @@
       "top_reviewer_share": 0,
       "reviewers_for_half": 0,
       "reviewers": [],
-      "waiting": [
-        {
-          "number": 142,
-          "title": "fix: make the mock OpenCost group Chargeback by the cluster's pod labels",
-          "author": "ppapapetrou76",
-          "created_at": "2026-11-11T13:22:03Z"
-        }
-      ]
+      "waiting": []
     },
     {
       "name": "ui",
-      "landed": 11,
-      "touched": 23,
+      "landed": 15,
+      "touched": 28,
       "authors": 1,
       "landed_by": [
         {
           "login": "ppapapetrou76",
-          "landed": 11
+          "landed": 15
         }
       ],
-      "median_time_to_merge_hours": 0.1,
-      "opened": 18,
+      "median_time_to_merge_hours": 0.4,
+      "opened": 19,
       "median_first_response_hours": null,
-      "no_response": 18,
+      "no_response": 19,
       "reviews": 0,
       "reviewer_count": 0,
       "top_reviewer": "",
       "top_reviewer_share": 0,
       "reviewers_for_half": 0,
       "reviewers": [],
-      "waiting": [
-        {
-          "number": 139,
-          "title": "feat: compare an application's cost with a monthly budget",
-          "author": "ppapapetrou76",
-          "created_at": "2026-11-10T04:18:55Z"
-        },
-        {
-          "number": 140,
-          "title": "fix(ui): count CronJob pods under their app on the namespace page and format the anomaly average",
-          "author": "ppapapetrou76",
-          "created_at": "2026-11-11T12:50:32Z"
-        },
-        {
-          "number": 150,
-          "title": "chore(ui): move the plugin's lint to ESLint 9 and a flat config",
-          "author": "ppapapetrou76",
-          "created_at": "2026-11-29T19:05:47Z"
-        },
-        {
-          "number": 151,
-          "title": "chore(ui): fail lint on oversized and over-complex plugin code",
-          "author": "ppapapetrou76",
-          "created_at": "2026-11-29T19:05:58Z"
-        },
-        {
-          "number": 152,
-          "title": "chore(ui): fail CI on unused plugin code with knip",
-          "author": "ppapapetrou76",
-          "created_at": "2026-11-29T19:06:03Z"
-        },
-        {
-          "number": 153,
-          "title": "chore(ui): fail CI on new copy-pasted plugin code",
-          "author": "ppapapetrou76",
-          "created_at": "2026-11-29T19:06:08Z"
-        }
-      ]
+      "waiting": []
     },
     {
       "name": "helm",
       "landed": 10,
-      "touched": 27,
+      "touched": 29,
       "authors": 1,
       "landed_by": [
         {
@@ -237,7 +210,7 @@
     {
       "name": ".github",
       "landed": 6,
-      "touched": 18,
+      "touched": 20,
       "authors": 1,
       "landed_by": [
         {
@@ -259,19 +232,19 @@
     },
     {
       "name": "scripts",
-      "landed": 2,
-      "touched": 9,
+      "landed": 3,
+      "touched": 10,
       "authors": 1,
       "landed_by": [
         {
           "login": "ppapapetrou76",
-          "landed": 2
+          "landed": 3
         }
       ],
-      "median_time_to_merge_hours": 0.2,
-      "opened": 2,
+      "median_time_to_merge_hours": 0.4,
+      "opened": 3,
       "median_first_response_hours": null,
-      "no_response": 2,
+      "no_response": 3,
       "reviews": 0,
       "reviewer_count": 0,
       "top_reviewer": "",
@@ -283,7 +256,7 @@
     {
       "name": "deploy",
       "landed": 1,
-      "touched": 10,
+      "touched": 11,
       "authors": 1,
       "landed_by": [
         {
@@ -329,7 +302,7 @@
     {
       "name": "cmd",
       "landed": 0,
-      "touched": 7,
+      "touched": 8,
       "authors": 0,
       "landed_by": [],
       "median_time_to_merge_hours": null,
@@ -349,25 +322,37 @@
     {
       "reason": "branch_commits",
       "label": "PR-branch commits (replaced by one credit per merged PR)",
-      "count": 175,
+      "count": 243,
       "maintenance": false
     },
     {
       "reason": "closed_by_merge",
       "label": "\"Closed\" event fired by every merge",
-      "count": 112,
+      "count": 130,
+      "maintenance": false
+    },
+    {
+      "reason": "merge_commits",
+      "label": "Merge commits on PR branches",
+      "count": 38,
+      "maintenance": false
+    },
+    {
+      "reason": "force_pushes",
+      "label": "Force-pushes (rebases re-push commits)",
+      "count": 29,
       "maintenance": false
     },
     {
       "reason": "maintenance_merges",
       "label": "Merges of backport, dependency or bot PRs",
-      "count": 19,
+      "count": 25,
       "maintenance": true
     },
     {
-      "reason": "force_pushes",
-      "label": "Force-pushes (rebases re-push commits)",
-      "count": 18,
+      "reason": "own_pr_reviews",
+      "label": "Author replies counted as reviews",
+      "count": 19,
       "maintenance": false
     },
     {
@@ -383,15 +368,9 @@
       "maintenance": false
     },
     {
-      "reason": "opened_not_merged",
-      "label": "Opened, not merged (still open or closed)",
-      "count": 12,
-      "maintenance": false
-    },
-    {
-      "reason": "merge_commits",
-      "label": "Merge commits on PR branches",
-      "count": 11,
+      "reason": "merged_elsewhere",
+      "label": "Merged into a branch other than the default (stacked PRs)",
+      "count": 8,
       "maintenance": false
     },
     {
@@ -401,8 +380,8 @@
       "maintenance": false
     },
     {
-      "reason": "own_pr_reviews",
-      "label": "Author replies counted as reviews",
+      "reason": "opened_not_merged",
+      "label": "Opened, not merged (still open or closed)",
       "count": 5,
       "maintenance": false
     },
@@ -416,12 +395,6 @@
       "reason": "own_pr_comments",
       "label": "Author comments on their own PR",
       "count": 3,
-      "maintenance": false
-    },
-    {
-      "reason": "merged_elsewhere",
-      "label": "Merged into a branch other than the default (stacked PRs)",
-      "count": 2,
       "maintenance": false
     },
     {
