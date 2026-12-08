@@ -1,9 +1,12 @@
 package prcost
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/OctopusDeploy/cost-intelligence-argocd/pkg/models"
 )
@@ -345,4 +348,46 @@ func TestRenderComment_SkippedWorkloadReasonIsCode(t *testing.T) {
 	})
 	assert.Contains(t, body, "| Deployment `api` | Skipped: `"+reason+"` | Not priced |")
 	assert.NotContains(t, body, "Skipped: "+reason)
+}
+
+func TestRenderComment_UnpricedNotesStayWithinGitHubLimit(t *testing.T) {
+	t.Parallel()
+
+	// 500 workloads each adding a distinct extended resource with a 267-character name.
+	workloads := make([]models.WorkloadChange, 500)
+	names := make([]string, 500)
+	for i := range workloads {
+		workloads[i] = models.WorkloadChange{Kind: "Deployment", Name: fmt.Sprintf("api-%03d", i), Change: models.WorkloadChanged, MonthlyChange: new(1.0)}
+		names[i] = fmt.Sprintf("%s.example.com/%s-%03d", strings.Repeat("d", 200), strings.Repeat("r", 50), i)
+	}
+	require.Len(t, names[0], 267)
+	body := RenderComment(CommentInput{
+		BaseSHA: "1111111",
+		HeadSHA: "2222222",
+		Figures: FiguresFull,
+		Apps: []AppEstimate{{
+			App:             models.AppRef{Namespace: "shop", Name: "checkout"},
+			UnpricedChanges: names,
+			Cost:            models.ChangeCost{MonthlyChange: 500, Workloads: workloads},
+		}},
+	})
+	assert.LessOrEqual(t, len(body), maxCommentChars)
+	assert.Contains(t, body, "(partial — resources such as GPUs are not priced)")
+	assert.Contains(t, body, "> [!NOTE]\n> This PR also changes `"+names[0]+"`")
+	assert.Contains(t, body, "more resources that are not priced, omitted to stay within GitHub's comment size limit.")
+}
+
+func TestRenderComment_UnpricedNotesOfManyAppsStayWithinGitHubLimit(t *testing.T) {
+	t.Parallel()
+
+	apps := make([]AppEstimate, 500)
+	for i := range apps {
+		apps[i] = AppEstimate{
+			App:             models.AppRef{Namespace: "shop", Name: fmt.Sprintf("%s-%03d", strings.Repeat("a", 200), i)},
+			UnpricedChanges: []string{fmt.Sprintf("%s.example.com/gpu", strings.Repeat("d", 240))},
+		}
+	}
+	body := RenderComment(CommentInput{BaseSHA: "1111111", HeadSHA: "2222222", Figures: FiguresFull, Apps: apps})
+	assert.LessOrEqual(t, len(body), maxCommentChars)
+	assert.Contains(t, body, "more resources that are not priced, omitted to stay within GitHub's comment size limit.")
 }

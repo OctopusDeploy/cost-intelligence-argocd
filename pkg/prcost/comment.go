@@ -175,20 +175,44 @@ func RenderComment(in CommentInput) string {
 	return b.String()
 }
 
+// maxUnpricedNotesChars bounds the notes on resources that are not priced, so that, with the rest of
+// the comment, they stay within GitHub's comment size limit.
+const maxUnpricedNotesChars = 16000
+
 // unpricedNotes notes, for each application, the changed resources that are not priced, such as GPUs,
-// so that "no change in cost" is not read as covering them.
+// so that "no change in cost" is not read as covering them. Notes past the size bound are counted in a
+// last note, which still shows that the estimate leaves resources out.
 func unpricedNotes(apps []AppEstimate) string {
+	const omittedReserve = 200
+	limit := maxUnpricedNotesChars - omittedReserve
 	var b strings.Builder
+	omitted := 0
 	for _, a := range apps {
 		if len(a.UnpricedChanges) == 0 {
 			continue
 		}
+		app := sanitizeInline(a.App.String())
 		names := make([]string, 0, len(a.UnpricedChanges))
+		size := b.Len() + len("> [!NOTE]\n> This PR also changes  in ``, which is not priced.\n\n") + len(app)
 		for _, r := range a.UnpricedChanges {
-			names = append(names, inlineCode(r))
+			name := inlineCode(r)
+			if size+len(name)+len(", ") > limit {
+				break
+			}
+			names = append(names, name)
+			size += len(name) + len(", ")
 		}
-		fmt.Fprintf(&b, "> [!NOTE]\n> This PR also changes %s in `%s`, which is not priced.\n\n",
-			strings.Join(names, ", "), sanitizeInline(a.App.String()))
+		omitted += len(a.UnpricedChanges) - len(names)
+		if len(names) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "> [!NOTE]\n> This PR also changes %s in `%s`, which is not priced.\n\n", strings.Join(names, ", "), app)
+	}
+	switch {
+	case omitted == 1:
+		b.WriteString("> [!NOTE]\n> This PR also changes 1 more resource that is not priced, omitted to stay within GitHub's comment size limit.\n\n")
+	case omitted > 1:
+		fmt.Fprintf(&b, "> [!NOTE]\n> This PR also changes %d more resources that are not priced, omitted to stay within GitHub's comment size limit.\n\n", omitted)
 	}
 	return b.String()
 }
