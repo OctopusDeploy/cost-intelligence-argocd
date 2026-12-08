@@ -127,15 +127,21 @@ jobs:
         include:
           - image: backend
             tag: cost-intelligence-argocd:ci
+            dockerfile: Dockerfile
             context: .
           - image: UI
             tag: cost-intelligence-argocd-ui:ci
+            dockerfile: ui/Dockerfile
             context: ui
+          - image: PR cost Action
+            tag: cost-intelligence-argocd-pr-cost:ci
+            dockerfile: Dockerfile.pr-cost
+            context: .
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Build
-        run: docker build -t ${{ matrix.tag }} ${{ matrix.context }}
+        run: docker build -f ${{ matrix.dockerfile }} -t ${{ matrix.tag }} ${{ matrix.context }}
 
   helm:
     name: Helm — lint & template
