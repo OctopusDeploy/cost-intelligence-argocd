@@ -44,6 +44,7 @@ Next: the [installation guide](docs/installation.md) for the OpenCost URL, clust
 - **Rightsizing, optional:** request suggestions from the [Vertical Pod Autoscaler](https://github.com/kubernetes/autoscaler/tree/master/vertical-pod-autoscaler) or [Goldilocks](https://goldilocks.docs.fairwinds.com/), priced with OpenCost ([Optional: rightsizing](docs/installation.md#optional-rightsizing)).
 - **Cloud service costs, optional:** [Infracost](https://www.infracost.io/) estimates for RDS, S3 and other services OpenCost cannot see, pushed from CI and shown next to the Kubernetes cost ([Optional: cloud service costs](docs/installation.md#optional-cloud-service-costs)).
 - **Prometheus metrics, optional:** the cost of each Application per hour, labelled to join with `argocd_app_info`, plus recording rules and alerts ([Prometheus metrics](docs/metrics.md)).
+- **Cost of a pull request, optional:** a GitHub Action that estimates what a pull request to your GitOps repository changes in each Application's monthly cost, and posts it as a comment on the pull request ([Cost of a pull request](docs/pr-cost.md)).
 
 <details markdown="1">
 <summary>More screenshots</summary>
@@ -88,6 +89,7 @@ The guides are also published at [cost-intelligence-argocd.readthedocs.io](https
 | Look up a Helm value or manage secrets | [Configuration](docs/configuration.md) |
 | Fix a problem, understand the NetworkPolicy, back up the database | [Operations](docs/operations.md) |
 | Scrape cost and health metrics, query them, alert on them | [Prometheus metrics](docs/metrics.md) |
+| Estimate the cost of a pull request before it is merged | [Cost of a pull request](docs/pr-cost.md) |
 | Understand how it works inside | [Architecture](docs/architecture.md) |
 | Build it, run the tests, try it locally | [Development](docs/development.md) |
 | Work on the Argo CD UI plugin | [ui/README.md](ui/README.md) |

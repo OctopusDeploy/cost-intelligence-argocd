@@ -292,7 +292,7 @@ curl -s --fail-with-body -X POST \
   --data @/tmp/infracost.json
 ```
 
-`ARGOCD_TOKEN` is an Argo CD token (for example a project role token) allowed to `get` the application and to `invoke` the `cost-intel` extension. `<app-namespace>` is the namespace of the Application resource, usually `argocd`.
+`ARGOCD_TOKEN` is an Argo CD token allowed to `get` the application and to `invoke` the `cost-intel` extension. A project role's token works only with one more line in `argocd-rbac-cm`, because a project role's own policies accept only rules on the project's Applications and other project resources ([Cost of a pull request](pr-cost.md#a-project-role)). `<app-namespace>` is the namespace of the Application resource, usually `argocd`.
 
 The service answers `200` with the estimate it stored. Each push replaces the application's previous estimate, and resources without a monthly cost are left out:
 
