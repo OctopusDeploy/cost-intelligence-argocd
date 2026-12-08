@@ -180,7 +180,11 @@ func TestChangedUnpricedResources(t *testing.T) {
 	}{
 		{"GPU limit added", pod(`{"requests":{"cpu":"1"}}`), pod(`{"requests":{"cpu":"1"},"limits":{"nvidia.com/gpu":1}}`), []string{"nvidia.com/gpu"}},
 		{"GPU request changed", pod(`{"requests":{"nvidia.com/gpu":"1"}}`), pod(`{"requests":{"nvidia.com/gpu":"2"}}`), []string{"nvidia.com/gpu"}},
-		{"same quantity written another way", pod(`{"limits":{"ephemeral-storage":"1Gi"}}`), pod(`{"limits":{"ephemeral-storage":"1024Mi"}}`), nil},
+		{"same quantity written another way", pod(`{"limits":{"example.com/cache":"1Gi"}}`), pod(`{"limits":{"example.com/cache":"1024Mi"}}`), nil},
+		{"ephemeral storage changed", pod(`{"requests":{"ephemeral-storage":"1Gi"}}`), pod(`{"requests":{"ephemeral-storage":"2Gi"}}`), nil},
+		{"hugepages changed", pod(`{"limits":{"hugepages-2Mi":"100Mi"}}`), pod(`{"limits":{"hugepages-2Mi":"200Mi"}}`), nil},
+		{"resource in a kubernetes.io domain changed", pod(`{"limits":{"example.kubernetes.io/thing":"1"}}`), pod(`{"limits":{"example.kubernetes.io/thing":"2"}}`), nil},
+		{"workload with ephemeral storage scaled", scaled(2, `{"requests":{"cpu":"1","ephemeral-storage":"1Gi"}}`), scaled(3, `{"requests":{"cpu":"1","ephemeral-storage":"1Gi"}}`), nil},
 		{"only CPU and memory change", pod(`{"requests":{"cpu":"1","memory":"1Gi"}}`), pod(`{"requests":{"cpu":"2","memory":"2Gi"}}`), nil},
 		{"GPU workload scaled", scaled(2, gpu), scaled(4, gpu), []string{"nvidia.com/gpu"}},
 		{"GPU workload's replicas set to the default", scaled(0, gpu), scaled(1, gpu), nil},

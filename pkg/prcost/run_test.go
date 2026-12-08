@@ -290,6 +290,7 @@ func TestRun_ScalingAGPUWorkloadIsPartial(t *testing.T) {
 		{name: "GPU workload, scale priced", limits: `{"nvidia.com/gpu":1}`, change: pricedScale, monthly: 80, wantStatus: StatusPartial, wantNote: true},
 		{name: "GPU workload, nothing priced", limits: `{"nvidia.com/gpu":1}`, change: scaled, wantStatus: StatusNone, wantNote: true},
 		{name: "no GPU", limits: `{}`, change: pricedScale, monthly: 80, wantStatus: StatusComplete},
+		{name: "ephemeral storage, no GPU", limits: `{"ephemeral-storage":"1Gi"}`, change: pricedScale, monthly: 80, wantStatus: StatusComplete},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

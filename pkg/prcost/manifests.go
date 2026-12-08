@@ -103,7 +103,7 @@ func ExtractWorkloads(manifests []string, defaultNamespace string) ([]models.Wor
 }
 
 // extracted is what one revision's manifests render: the workloads the change-cost API prices, and
-// the resources it does not price (everything but CPU and memory, such as nvidia.com/gpu).
+// the extended resources it does not price, such as nvidia.com/gpu.
 type extracted struct {
 	workloads []models.WorkloadSpec
 	// unpriced maps a key of the workload, then a slash and the container, requests or limits, and
@@ -237,17 +237,25 @@ func podCount(w models.WorkloadSpec) string {
 	return strconv.Itoa(*w.Replicas)
 }
 
-// recordUnpriced adds a container's requests and limits of every resource other than CPU and memory,
-// keyed by container name, section and resource name, NUL-separated.
+// recordUnpriced adds a container's requests and limits of every extended resource, keyed by container
+// name, section and resource name, NUL-separated.
 func recordUnpriced(into map[string]string, containerKey string, c manifestContainer) {
 	for section, list := range map[string]map[string]resource.Quantity{"requests": c.Resources.Requests, "limits": c.Resources.Limits} {
 		for name, q := range list {
-			if name == "cpu" || name == "memory" {
+			if !isExtendedResource(name) {
 				continue
 			}
 			into[containerKey+"\x00"+section+"\x00"+name] = q.String()
 		}
 	}
+}
+
+// isExtendedResource reports whether a resource is an extended resource, such as nvidia.com/gpu: its
+// name has a domain prefix other than kubernetes.io. Kubernetes' own resources (cpu, memory,
+// ephemeral-storage, storage, hugepages-*) are not, so changing them never makes an estimate partial.
+func isExtendedResource(name string) bool {
+	domain, _, ok := strings.Cut(name, "/")
+	return ok && domain != "kubernetes.io" && !strings.HasSuffix(domain, ".kubernetes.io")
 }
 
 // changedUnpricedResources returns the names of the unpriced resources whose requests or limits
