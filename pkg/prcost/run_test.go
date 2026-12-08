@@ -184,6 +184,7 @@ func TestRun_MixedEstimatedRemoteAndFailedApps(t *testing.T) {
 			checkout: {
 				Scope:          models.ScopeApplication,
 				CurrentMonthly: new(400.0),
+				CloudMonthly:   new(0.0),
 				MonthlyChange:  80.0,
 				Workloads: []models.WorkloadChange{{
 					Kind: "Deployment", Name: "api", Change: models.WorkloadChanged, Basis: models.BasisMeasured,

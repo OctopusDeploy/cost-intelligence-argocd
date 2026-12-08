@@ -58,6 +58,10 @@ type ChangeCost struct {
 	// "namespace"), which the change of one application can't be added to.
 	Scope          string   `json:"scope,omitempty"`
 	CurrentMonthly *float64 `json:"currentMonthly"`
+	// CloudMonthly is the application's stored cloud estimate a month, 0 when it has none, sent
+	// beside CurrentMonthly so a budget covers the same total as the application's tab. It is nil
+	// when there is no CurrentMonthly or the estimate could not be read.
+	CloudMonthly *float64 `json:"cloudMonthly,omitempty"`
 	// MonthlyChange is the sum of the workloads' priced changes.
 	MonthlyChange float64          `json:"monthlyChange"`
 	Workloads     []WorkloadChange `json:"workloads"`

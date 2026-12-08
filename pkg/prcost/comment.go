@@ -56,6 +56,9 @@ type evaluatedApp struct {
 	pricedCount int
 	complete    bool
 	after       *float64
+	// budgetTotal is after plus the application's cloud estimate, the total its budget covers on the
+	// application's tab.
+	budgetTotal *float64
 	budget      *BudgetStatus
 }
 
@@ -249,8 +252,12 @@ func evaluateApp(a AppEstimate) evaluatedApp {
 	if a.Cost.CurrentMonthly != nil && complete {
 		after := math.Max(0, *a.Cost.CurrentMonthly+a.Cost.MonthlyChange)
 		ev.after = &after
-		if a.Budget != nil {
-			st := EvaluateBudget(after, *a.Budget)
+		// The budget covers the cloud estimate too, as on the application's tab. A server that does not
+		// send it leaves the budget unchecked rather than checked against too low a total.
+		if a.Budget != nil && a.Cost.CloudMonthly != nil {
+			total := after + *a.Cost.CloudMonthly
+			st := EvaluateBudget(total, *a.Budget)
+			ev.budgetTotal = &total
 			ev.budget = &st
 		}
 	}
@@ -288,6 +295,9 @@ func budgetCell(a evaluatedApp, full bool) string {
 	if !full {
 		return a.budget.Level.Label()
 	}
+	if cloud := *a.Cost.CloudMonthly; cloud > 0 {
+		return fmt.Sprintf("%s (%s of %s, with %s cloud)", a.budget.Level.Label(), a.budget.Share, formatMoney(a.budget.Amount), formatMoney(cloud))
+	}
 	return fmt.Sprintf("%s (%s of %s)", a.budget.Level.Label(), a.budget.Share, formatMoney(a.budget.Amount))
 }
 
@@ -298,8 +308,12 @@ func budgetAlert(a evaluatedApp, full bool) string {
 	ref := inlineCode(a.App.String())
 	if a.budget.Level == BudgetOver {
 		if full {
-			return fmt.Sprintf("> [!CAUTION]\n> This PR takes %s over its monthly budget of %s: %s a month, %s of budget.\n",
-				ref, formatMoney(a.budget.Amount), formatMoney(*a.after), a.budget.Share)
+			withCloud := ""
+			if *a.Cost.CloudMonthly > 0 {
+				withCloud = " with its cloud estimate"
+			}
+			return fmt.Sprintf("> [!CAUTION]\n> This PR takes %s over its monthly budget of %s: %s a month%s, %s of budget.\n",
+				ref, formatMoney(a.budget.Amount), formatMoney(*a.budgetTotal), withCloud, a.budget.Share)
 		}
 		return fmt.Sprintf("> [!CAUTION]\n> This PR takes %s over its monthly budget.\n", ref)
 	}

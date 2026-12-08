@@ -25,6 +25,7 @@ func TestRenderComment_LayoutA_FullAndChangeOnly(t *testing.T) {
 				Cost: models.ChangeCost{
 					Scope:          models.ScopeApplication,
 					CurrentMonthly: new(412.30),
+					CloudMonthly:   new(0.0),
 					MonthlyChange:  98.50,
 					Workloads: []models.WorkloadChange{
 						{
@@ -390,4 +391,38 @@ func TestRenderComment_UnpricedNotesOfManyAppsStayWithinGitHubLimit(t *testing.T
 	body := RenderComment(CommentInput{BaseSHA: "1111111", HeadSHA: "2222222", Figures: FiguresFull, Apps: apps})
 	assert.LessOrEqual(t, len(body), maxCommentChars)
 	assert.Contains(t, body, "more resources that are not priced, omitted to stay within GitHub's comment size limit.")
+}
+
+func TestRenderComment_BudgetIncludesTheCloudEstimate(t *testing.T) {
+	t.Parallel()
+
+	in := func(cloud *float64, figures FiguresMode) CommentInput {
+		return CommentInput{
+			BaseSHA: "1111111",
+			HeadSHA: "2222222",
+			Figures: figures,
+			Apps: []AppEstimate{{
+				App:    models.AppRef{Namespace: "shop", Name: "checkout"},
+				Budget: new(450.0),
+				Cost: models.ChangeCost{
+					Scope: models.ScopeApplication, CurrentMonthly: new(400.0), CloudMonthly: cloud, MonthlyChange: 20,
+					Workloads: []models.WorkloadChange{{Kind: "Deployment", Name: "api", Change: models.WorkloadChanged, Basis: models.BasisMeasured, MonthlyChange: new(20.0)}},
+				},
+			}},
+		}
+	}
+
+	// $420 of Kubernetes is within $450, but the application's tab adds its $60 cloud estimate.
+	full := RenderComment(in(new(60.0), FiguresFull))
+	assert.Contains(t, full, "| `shop:checkout` | $400.00 | $420.00 | **+$20.00** | Over budget (107% of $450.00, with $60.00 cloud) |")
+	assert.Contains(t, full, "> [!CAUTION]\n> This PR takes `shop:checkout` over its monthly budget of $450.00: $480.00 a month with its cloud estimate, 107% of budget.")
+
+	changeOnly := RenderComment(in(new(60.0), FiguresChangeOnly))
+	assert.Contains(t, changeOnly, "| `shop:checkout` | **+$20.00** | Over budget |")
+
+	// A server that does not send the cloud estimate leaves the budget unchecked rather than checked
+	// against too low a total.
+	older := RenderComment(in(nil, FiguresFull))
+	assert.Contains(t, older, "| `shop:checkout` | $400.00 | $420.00 | **+$20.00** | — |")
+	assert.NotContains(t, older, "budget of")
 }
