@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -206,13 +207,24 @@ func (c *GitHubClient) resolveCommentAuthor(ctx context.Context) (string, error)
 	return cmp.Or(user.Login, defaultCommentAuthor), nil
 }
 
-// FindComment returns the ID of an existing PR comment authored by this Action's token identity
+// FindComment returns the ID of the oldest PR comment authored by this Action's token identity
 // containing CommentMarker, or (0, false, nil).
 func (c *GitHubClient) FindComment(ctx context.Context, repo string, prNumber int) (int64, bool, error) {
-	author, err := c.resolveCommentAuthor(ctx)
-	if err != nil {
+	ids, err := c.managedComments(ctx, repo, prNumber)
+	if err != nil || len(ids) == 0 {
 		return 0, false, err
 	}
+	return ids[0], true, nil
+}
+
+// managedComments returns the IDs of every PR comment authored by this Action's token identity and
+// containing CommentMarker, oldest first.
+func (c *GitHubClient) managedComments(ctx context.Context, repo string, prNumber int) ([]int64, error) {
+	author, err := c.resolveCommentAuthor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
 	for page := 1; page <= maxGitHubPages; page++ {
 		endpoint := fmt.Sprintf("%s/repos/%s/issues/%d/comments?per_page=100&page=%d", c.apiURL, repo, prNumber, page)
 		var batch []struct {
@@ -223,18 +235,19 @@ func (c *GitHubClient) FindComment(ctx context.Context, repo string, prNumber in
 			} `json:"user"`
 		}
 		if err := c.doJSON(ctx, http.MethodGet, endpoint, nil, &batch); err != nil {
-			return 0, false, err
+			return nil, err
 		}
 		for _, comment := range batch {
 			if strings.EqualFold(comment.User.Login, author) && strings.Contains(comment.Body, CommentMarker) {
-				return comment.ID, true, nil
+				ids = append(ids, comment.ID)
 			}
 		}
 		if len(batch) < 100 {
 			break
 		}
 	}
-	return 0, false, nil
+	slices.Sort(ids)
+	return ids, nil
 }
 
 // UpsertComment updates the existing Cost Intelligence PR comment if one exists, or posts a new one.
@@ -260,7 +273,36 @@ func (c *GitHubClient) UpsertComment(ctx context.Context, repo string, prNumber 
 	if err := c.doJSON(ctx, http.MethodPost, endpoint, payload, &resp); err != nil {
 		return 0, err
 	}
-	return resp.ID, nil
+	return c.removeDuplicateComments(ctx, repo, prNumber, resp.ID, payload)
+}
+
+// removeDuplicateComments handles two runs for one pull request that both found no comment and both
+// posted one. Each run keeps the oldest managed comment, writes its body there and deletes the others,
+// so both runs end on the same comment and later runs find only that one. A comment the other run
+// already deleted is not an error.
+func (c *GitHubClient) removeDuplicateComments(ctx context.Context, repo string, prNumber int, posted int64, payload any) (int64, error) {
+	ids, err := c.managedComments(ctx, repo, prNumber)
+	if err != nil {
+		return 0, err
+	}
+	if len(ids) < 2 {
+		return posted, nil
+	}
+	keep := ids[0]
+	if keep != posted {
+		endpoint := fmt.Sprintf("%s/repos/%s/issues/comments/%d", c.apiURL, repo, keep)
+		if err := c.doJSON(ctx, http.MethodPatch, endpoint, payload, nil); err != nil {
+			return 0, err
+		}
+	}
+	for _, id := range ids[1:] {
+		endpoint := fmt.Sprintf("%s/repos/%s/issues/comments/%d", c.apiURL, repo, id)
+		status, err := c.doJSONWithStatus(ctx, http.MethodDelete, endpoint, nil, nil)
+		if err != nil && status != http.StatusNotFound {
+			return 0, err
+		}
+	}
+	return keep, nil
 }
 
 func (c *GitHubClient) doJSON(ctx context.Context, method, endpoint string, body, dst any) error {

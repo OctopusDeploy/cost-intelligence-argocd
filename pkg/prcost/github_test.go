@@ -157,3 +157,96 @@ func TestGitHubClient_FilesMergeBaseAndUpsertComment(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, int64(120), foundID)
 }
+
+// Two runs for one PR can both find no comment and both post one. Each run then keeps the oldest
+// managed comment, writes its body there and deletes the others, so the PR ends with one comment.
+func TestGitHubClient_UpsertCommentRemovesADuplicateFromAConcurrentRun(t *testing.T) {
+	t.Parallel()
+
+	bot := map[string]string{"login": "github-actions[bot]"}
+	comments := map[int64]map[string]any{}
+	var deleted []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/user":
+			w.WriteHeader(http.StatusForbidden)
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/gitops/issues/42/comments":
+			list := []map[string]any{}
+			for _, id := range []int64{100, 101} {
+				if c, ok := comments[id]; ok {
+					list = append(list, c)
+				}
+			}
+			_ = json.NewEncoder(w).Encode(list)
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/gitops/issues/42/comments":
+			var body map[string]string
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			// The other run posted first, after this run found nothing.
+			comments[100] = map[string]any{"id": 100, "body": CommentMarker + "\nother run", "user": bot}
+			comments[101] = map[string]any{"id": 101, "body": body["body"], "user": bot}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id": 101}`))
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/gitops/issues/comments/100":
+			var body map[string]string
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			comments[100]["body"] = body["body"]
+			_, _ = w.Write([]byte(`{"id": 100}`))
+		case r.Method == http.MethodDelete && r.URL.Path == "/repos/acme/gitops/issues/comments/101":
+			deleted = append(deleted, "101")
+			delete(comments, 101)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	cli := NewGitHubClient(srv.URL, "gh-token", "")
+	id, err := cli.UpsertComment(context.Background(), "acme/gitops", 42, CommentMarker+"\nthis run")
+	require.NoError(t, err)
+	assert.Equal(t, int64(100), id)
+	assert.Equal(t, []string{"101"}, deleted)
+	require.Len(t, comments, 1)
+	assert.Equal(t, CommentMarker+"\nthis run", comments[100]["body"])
+}
+
+// When both runs remove the same duplicate, the second delete finds it gone. That is not an error.
+func TestGitHubClient_UpsertCommentToleratesADuplicateAlreadyRemoved(t *testing.T) {
+	t.Parallel()
+
+	bot := map[string]string{"login": "github-actions[bot]"}
+	posted := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/user":
+			w.WriteHeader(http.StatusForbidden)
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/gitops/issues/42/comments":
+			if !posted {
+				_, _ = w.Write([]byte(`[]`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": 100, "body": CommentMarker, "user": bot},
+				{"id": 101, "body": CommentMarker, "user": bot},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/gitops/issues/42/comments":
+			posted = true
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id": 101}`))
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/gitops/issues/comments/100":
+			_, _ = w.Write([]byte(`{"id": 100}`))
+		case r.Method == http.MethodDelete && r.URL.Path == "/repos/acme/gitops/issues/comments/101":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message": "Not Found"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	id, err := NewGitHubClient(srv.URL, "gh-token", "").UpsertComment(context.Background(), "acme/gitops", 42, CommentMarker)
+	require.NoError(t, err)
+	assert.Equal(t, int64(100), id)
+}
