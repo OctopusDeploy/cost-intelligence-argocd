@@ -199,12 +199,13 @@ func extractManifests(manifests []string, defaultNamespace string) (extracted, e
 		}
 		var containers []models.ContainerSpec
 		var podRequests *models.Resources
+		var containersUnpriced map[string]string
 		if tmpl != nil {
 			if pr := tmpl.Spec.Resources; hasCPUOrMemory(pr) {
 				r := effectiveRequests(pr)
 				podRequests = &r
 			}
-			containersUnpriced := map[string]string{}
+			containersUnpriced = map[string]string{}
 			for _, c := range append(slices.Clone(tmpl.Spec.InitContainers), tmpl.Spec.Containers...) {
 				recordUnpriced(containersUnpriced, c.Name, c)
 			}
@@ -240,6 +241,7 @@ func extractManifests(manifests []string, defaultNamespace string) (extracted, e
 			key:         workloadKey,
 			generated:   generated,
 			podRequests: podRequests,
+			unpriced:    containersUnpriced,
 			spec: models.WorkloadSpec{
 				Kind:       hdr.Kind,
 				Name:       name,
@@ -267,7 +269,7 @@ func extractManifests(manifests []string, defaultNamespace string) (extracted, e
 		for key, q := range unpricedOf[e.key] {
 			ex.unpriced[e.key+"/"+key] = q + " x " + pods
 		}
-		fingerprint := podFingerprint(w, e.podRequests)
+		fingerprint := podFingerprint(w, e.podRequests, e.unpriced)
 		switch {
 		case e.generated:
 			generatedPods[e.key] = append(generatedPods[e.key], fingerprint)
@@ -294,13 +296,15 @@ type extractedWorkload struct {
 	key         string
 	generated   bool
 	podRequests *models.Resources // nil when the pod sets no pod-level CPU or memory
+	unpriced    map[string]string // the containers' extended resources, such as GPUs, by container, section and name
 	spec        models.WorkloadSpec
 }
 
-// podFingerprint describes the pods a workload runs: how many, and what each container and, when set,
-// the pod as a whole request. Two workloads with the same fingerprint cost the same.
-func podFingerprint(w models.WorkloadSpec, podRequests *models.Resources) string {
-	parts := make([]string, 0, len(w.Containers)+2)
+// podFingerprint describes the pods a workload runs: how many, what each container and, when set, the
+// pod as a whole request, and the extended resources, such as GPUs, its containers request or limit.
+// Two workloads with the same fingerprint cost the same.
+func podFingerprint(w models.WorkloadSpec, podRequests *models.Resources, unpriced map[string]string) string {
+	parts := make([]string, 0, len(w.Containers)+len(unpriced)+2)
 	parts = append(parts, "pods="+podCount(w))
 	if podRequests != nil {
 		parts = append(parts, fmt.Sprintf("pod=%g,%g", podRequests.CPUCores, podRequests.MemoryBytes))
@@ -308,6 +312,9 @@ func podFingerprint(w models.WorkloadSpec, podRequests *models.Resources) string
 	containers := make([]string, 0, len(w.Containers))
 	for _, c := range w.Containers {
 		containers = append(containers, fmt.Sprintf("%q=%g,%g", c.Name, c.Requests.CPUCores, c.Requests.MemoryBytes))
+	}
+	for _, key := range slices.Sorted(maps.Keys(unpriced)) {
+		containers = append(containers, fmt.Sprintf("%q=%s", key, unpriced[key]))
 	}
 	slices.Sort(containers)
 	return strings.Join(append(parts, containers...), " ")

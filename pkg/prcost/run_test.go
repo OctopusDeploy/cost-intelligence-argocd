@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -510,6 +511,18 @@ func TestRun_SetsAsideWorkloadsTheAPICannotPrice(t *testing.T) {
 		return fmt.Sprintf(`{"kind":"Job","metadata":{"generateName":%q},"spec":{"template":{"spec":{"containers":[`+
 			`{"name":"migrate","resources":{"requests":{"cpu":%q,"memory":"1Gi"}}}]}}}}`, generateName, cpu)
 	}
+	gpuJob := func(gpus int) string {
+		return fmt.Sprintf(`{"kind":"Job","metadata":{"generateName":"db-migrate-"},"spec":{"template":{"spec":{"containers":[`+
+			`{"name":"migrate","resources":{"requests":{"cpu":"1"},"limits":{"nvidia.com/gpu":%d}}}]}}}}`, gpus)
+	}
+	web := func(replicas int) string {
+		return fmt.Sprintf(`{"kind":"Deployment","metadata":{"name":"web"},"spec":{"replicas":%d,"template":{"spec":{"containers":[`+
+			`{"name":"web","resources":{"requests":{"cpu":"1","memory":"1Gi"}}}]}}}}`, replicas)
+	}
+	pricedWeb := models.ChangeCost{
+		Scope: models.ScopeApplication, CurrentMonthly: new(100.0), MonthlyChange: 40,
+		Workloads: []models.WorkloadChange{{Kind: "Deployment", Name: "web", Change: models.WorkloadChanged, MonthlyChange: new(40.0)}},
+	}
 	deployment := func(podResources, containerCPU string) string {
 		pod := ""
 		if podResources != "" {
@@ -530,27 +543,29 @@ func TestRun_SetsAsideWorkloadsTheAPICannotPrice(t *testing.T) {
 	tests := []struct {
 		name       string
 		base, head []string
-		wantRow    string // empty when the estimate stays complete
+		cost       *models.ChangeCost // what the API answers for the workloads sent; none when nil
+		wantRow    string             // empty when the estimate stays complete
+		wantStatus EstimateStatus     // StatusNone when nothing else was priced, StatusPartial beside a priced change
 	}{
-		{name: "generated-name Job changed", base: []string{job("db-migrate-", "1")}, head: []string{job("db-migrate-", "2")}, wantRow: jobRow},
-		{name: "generated-name Job added", head: []string{job("db-migrate-", "1")}, wantRow: jobRow},
-		{name: "generated-name Job removed", base: []string{job("db-migrate-", "1")}, wantRow: jobRow},
+		{name: "generated-name Job changed", base: []string{job("db-migrate-", "1")}, head: []string{job("db-migrate-", "2")}, wantRow: jobRow, wantStatus: StatusNone},
+		{name: "generated-name Job added", head: []string{job("db-migrate-", "1")}, wantRow: jobRow, wantStatus: StatusNone},
+		{name: "generated-name Job removed", base: []string{job("db-migrate-", "1")}, wantRow: jobRow, wantStatus: StatusNone},
 		{
 			name: "second generated-name Job with the same prefix",
-			base: []string{job("db-migrate-", "1")}, head: []string{job("db-migrate-", "1"), job("db-migrate-", "1")}, wantRow: jobRow,
+			base: []string{job("db-migrate-", "1")}, head: []string{job("db-migrate-", "1"), job("db-migrate-", "1")}, wantRow: jobRow, wantStatus: StatusNone,
 		},
 		{name: "generated-name Job unchanged", base: []string{job("db-migrate-", "1")}, head: []string{job("db-migrate-", "1")}},
 		{
 			name: "only the pod-level request changes",
-			base: []string{deployment(`{"requests":{"cpu":"2"}}`, "1")}, head: []string{deployment(`{"requests":{"cpu":"4"}}`, "1")}, wantRow: podRow,
+			base: []string{deployment(`{"requests":{"cpu":"2"}}`, "1")}, head: []string{deployment(`{"requests":{"cpu":"4"}}`, "1")}, wantRow: podRow, wantStatus: StatusNone,
 		},
 		{
 			name: "a container request changes under a pod-level request",
-			base: []string{deployment(`{"requests":{"cpu":"4"}}`, "1")}, head: []string{deployment(`{"requests":{"cpu":"4"}}`, "2")}, wantRow: podRow,
+			base: []string{deployment(`{"requests":{"cpu":"4"}}`, "1")}, head: []string{deployment(`{"requests":{"cpu":"4"}}`, "2")}, wantRow: podRow, wantStatus: StatusNone,
 		},
 		{
 			name: "pod-level request added",
-			base: []string{deployment("", "1")}, head: []string{deployment(`{"requests":{"cpu":"4"}}`, "1")}, wantRow: podRow,
+			base: []string{deployment("", "1")}, head: []string{deployment(`{"requests":{"cpu":"4"}}`, "1")}, wantRow: podRow, wantStatus: StatusNone,
 		},
 		{
 			name: "pod-level limit only, then the same request",
@@ -563,7 +578,17 @@ func TestRun_SetsAsideWorkloadsTheAPICannotPrice(t *testing.T) {
 		{
 			name: "CronJob pod-level request changes",
 			base: []string{cronJob("1")}, head: []string{cronJob("2")},
-			wantRow: "| CronJob `report` | Skipped: `sets pod-level resources, which are not priced yet` | Not priced |",
+			wantRow:    "| CronJob `report` | Skipped: `sets pod-level resources, which are not priced yet` | Not priced |",
+			wantStatus: StatusNone,
+		},
+		{
+			name: "GPU limit changes on a generated-name Job",
+			base: []string{gpuJob(1)}, head: []string{gpuJob(2)}, wantRow: jobRow, wantStatus: StatusNone,
+		},
+		{
+			name: "a priced change beside a set-aside one",
+			base: []string{web(2), deployment(`{"requests":{"cpu":"2"}}`, "1")}, head: []string{web(3), deployment(`{"requests":{"cpu":"4"}}`, "1")},
+			cost: &pricedWeb, wantRow: podRow, wantStatus: StatusPartial,
 		},
 	}
 	for _, tt := range tests {
@@ -578,6 +603,9 @@ func TestRun_SetsAsideWorkloadsTheAPICannotPrice(t *testing.T) {
 				},
 				costs: map[models.AppRef]models.ChangeCost{checkout: {Scope: models.ScopeApplication}},
 			}
+			if tt.cost != nil {
+				argo.costs[checkout] = *tt.cost
+			}
 			gh := &fakeGitHub{files: []string{"apps/checkout/values.yaml"}}
 
 			res, err := Run(context.Background(), Config{
@@ -591,15 +619,19 @@ func TestRun_SetsAsideWorkloadsTheAPICannotPrice(t *testing.T) {
 			require.NoError(t, err)
 
 			req := argo.requests[checkout]
-			assert.Empty(t, req.Base, "nothing the API can't price is sent")
-			assert.Empty(t, req.Head, "nothing the API can't price is sent")
+			for _, w := range slices.Concat(req.Base, req.Head) {
+				assert.Equal(t, "web", w.Name, "nothing the API can't price is sent")
+			}
 			if tt.wantRow == "" {
 				assert.Equal(t, StatusComplete, res.Status)
 				assert.NotContains(t, gh.upsertedBody, "Skipped:")
 				return
 			}
-			assert.NotEqual(t, StatusComplete, res.Status)
+			assert.Equal(t, tt.wantStatus, res.Status)
 			assert.Contains(t, gh.upsertedBody, tt.wantRow)
+			if tt.cost != nil {
+				assert.Contains(t, gh.upsertedBody, "| `shop:checkout` | $100.00 | — |", "a partial change projects no total after the PR")
+			}
 			assert.NotContains(t, gh.upsertedBody, "No change to CPU or memory requests or replicas.")
 		})
 	}
