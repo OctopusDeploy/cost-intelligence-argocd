@@ -196,9 +196,11 @@ func estimateApp(ctx context.Context, argocd ArgoCD, app models.AppRef, baseSHA,
 		return AppEstimate{}, &SkippedApp{App: app, Reason: parseFailureReason(err)}
 	}
 
+	// Workloads the API can't price are kept out of the request, so it prices nothing for them.
+	baseWorkloads, headWorkloads, setAside := setAsideUnpriceable(base, head)
 	cost, err := argocd.EstimateChange(ctx, app, info.Project, models.ChangeRequest{
-		Base: base.workloads,
-		Head: head.workloads,
+		Base: baseWorkloads,
+		Head: headWorkloads,
 	})
 	if err != nil {
 		logf("Skipping %s: failed to estimate change cost: %v", app, err)
@@ -207,6 +209,8 @@ func estimateApp(ctx context.Context, argocd ArgoCD, app models.AppRef, baseSHA,
 	if cost.NotEstimated != "" {
 		return AppEstimate{}, &SkippedApp{App: app, Reason: cost.NotEstimated}
 	}
+	// Listing them as skipped keeps the estimate partial, as a workload the server skipped does.
+	cost.Skipped = append(cost.Skipped, setAside...)
 
 	var budget *float64
 	if raw, ok := info.Annotations[BudgetAnnotation]; ok {

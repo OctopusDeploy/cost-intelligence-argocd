@@ -498,3 +498,109 @@ func TestRun_PostsNothingWhenANewerCommitWasPushed(t *testing.T) {
 	assert.Zero(t, ghNoMatch.upsertCount)
 	assert.Zero(t, res.CommentID)
 }
+
+// Workloads the change-cost API can't price are never sent to it. A hook Job with only a generated name
+// has no name to match base and head by, and a pod-level request is the pod's request whatever its
+// containers ask for, which the API's per-container requests can't carry. When one of them differs
+// between base and head, it is listed as not priced and the estimate is never complete.
+func TestRun_SetsAsideWorkloadsTheAPICannotPrice(t *testing.T) {
+	t.Parallel()
+
+	job := func(generateName, cpu string) string {
+		return fmt.Sprintf(`{"kind":"Job","metadata":{"generateName":%q},"spec":{"template":{"spec":{"containers":[`+
+			`{"name":"migrate","resources":{"requests":{"cpu":%q,"memory":"1Gi"}}}]}}}}`, generateName, cpu)
+	}
+	deployment := func(podResources, containerCPU string) string {
+		pod := ""
+		if podResources != "" {
+			pod = `,"resources":` + podResources
+		}
+		return fmt.Sprintf(`{"kind":"Deployment","metadata":{"name":"api"},"spec":{"replicas":2,"template":{"spec":{"containers":[`+
+			`{"name":"api","resources":{"requests":{"cpu":%q,"memory":"1Gi"}}}]%s}}}}`, containerCPU, pod)
+	}
+	cronJob := func(podCPU string) string {
+		return fmt.Sprintf(`{"kind":"CronJob","metadata":{"name":"report"},"spec":{"jobTemplate":{"spec":{"template":{"spec":{`+
+			`"containers":[{"name":"report","resources":{"requests":{"cpu":"1"}}}],"resources":{"requests":{"cpu":%q}}}}}}}}`, podCPU)
+	}
+	const (
+		jobRow = "| Job `db-migrate-` | Skipped: `has only a generated name, so its base and head can't be matched` | Not priced |"
+		podRow = "| Deployment `api` | Skipped: `sets pod-level resources, which are not priced yet` | Not priced |"
+	)
+
+	tests := []struct {
+		name       string
+		base, head []string
+		wantRow    string // empty when the estimate stays complete
+	}{
+		{name: "generated-name Job changed", base: []string{job("db-migrate-", "1")}, head: []string{job("db-migrate-", "2")}, wantRow: jobRow},
+		{name: "generated-name Job added", head: []string{job("db-migrate-", "1")}, wantRow: jobRow},
+		{name: "generated-name Job removed", base: []string{job("db-migrate-", "1")}, wantRow: jobRow},
+		{
+			name: "second generated-name Job with the same prefix",
+			base: []string{job("db-migrate-", "1")}, head: []string{job("db-migrate-", "1"), job("db-migrate-", "1")}, wantRow: jobRow,
+		},
+		{name: "generated-name Job unchanged", base: []string{job("db-migrate-", "1")}, head: []string{job("db-migrate-", "1")}},
+		{
+			name: "only the pod-level request changes",
+			base: []string{deployment(`{"requests":{"cpu":"2"}}`, "1")}, head: []string{deployment(`{"requests":{"cpu":"4"}}`, "1")}, wantRow: podRow,
+		},
+		{
+			name: "a container request changes under a pod-level request",
+			base: []string{deployment(`{"requests":{"cpu":"4"}}`, "1")}, head: []string{deployment(`{"requests":{"cpu":"4"}}`, "2")}, wantRow: podRow,
+		},
+		{
+			name: "pod-level request added",
+			base: []string{deployment("", "1")}, head: []string{deployment(`{"requests":{"cpu":"4"}}`, "1")}, wantRow: podRow,
+		},
+		{
+			name: "pod-level limit only, then the same request",
+			base: []string{deployment(`{"limits":{"cpu":"4"}}`, "1")}, head: []string{deployment(`{"requests":{"cpu":"4"},"limits":{"cpu":"4"}}`, "1")},
+		},
+		{
+			name: "pod-level request unchanged",
+			base: []string{deployment(`{"requests":{"cpu":"4"}}`, "1")}, head: []string{deployment(`{"requests":{"cpu":"4"}}`, "1")},
+		},
+		{
+			name: "CronJob pod-level request changes",
+			base: []string{cronJob("1")}, head: []string{cronJob("2")},
+			wantRow: "| CronJob `report` | Skipped: `sets pod-level resources, which are not priced yet` | Not priced |",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			checkout := models.AppRef{Namespace: "shop", Name: "checkout"}
+			argo := &fakeArgoCD{
+				apps: map[models.AppRef]ApplicationInfo{checkout: {Project: "commerce", DestinationNamespace: "shop"}},
+				manifests: map[string][]string{
+					"shop:checkout@aaaaaaa": tt.base,
+					"shop:checkout@bbbbbbb": tt.head,
+				},
+				costs: map[models.AppRef]models.ChangeCost{checkout: {Scope: models.ScopeApplication}},
+			}
+			gh := &fakeGitHub{files: []string{"apps/checkout/values.yaml"}}
+
+			res, err := Run(context.Background(), Config{
+				Event: PullRequestEvent{
+					RepoFullName: "acme/gitops", Number: 9, BaseSHA: "aaaaaaa", HeadSHA: "bbbbbbb",
+					BaseRepoFullName: "acme/gitops", HeadRepoFullName: "acme/gitops",
+				},
+				Apps:    []AppMapping{{App: checkout, Patterns: []string{"apps/**"}}},
+				Figures: FiguresFull,
+			}, argo, gh)
+			require.NoError(t, err)
+
+			req := argo.requests[checkout]
+			assert.Empty(t, req.Base, "nothing the API can't price is sent")
+			assert.Empty(t, req.Head, "nothing the API can't price is sent")
+			if tt.wantRow == "" {
+				assert.Equal(t, StatusComplete, res.Status)
+				assert.NotContains(t, gh.upsertedBody, "Skipped:")
+				return
+			}
+			assert.NotEqual(t, StatusComplete, res.Status)
+			assert.Contains(t, gh.upsertedBody, tt.wantRow)
+			assert.NotContains(t, gh.upsertedBody, "No change to CPU or memory requests or replicas.")
+		})
+	}
+}

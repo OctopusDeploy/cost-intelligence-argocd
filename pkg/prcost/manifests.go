@@ -31,8 +31,11 @@ type manifestHeader struct {
 	APIVersion string `json:"apiVersion"`
 	Kind       string `json:"kind"`
 	Metadata   struct {
-		Name      string `json:"name"`
-		Namespace string `json:"namespace"`
+		Name string `json:"name"`
+		// GenerateName is the prefix Kubernetes completes into a name when it creates the object, as
+		// hook Jobs often use.
+		GenerateName string `json:"generateName"`
+		Namespace    string `json:"namespace"`
 	} `json:"metadata"`
 }
 
@@ -70,22 +73,33 @@ type podTemplateSpec struct {
 	Spec struct {
 		InitContainers []manifestContainer `json:"initContainers"`
 		Containers     []manifestContainer `json:"containers"`
+		// Resources are pod-level resources (Kubernetes 1.32 and later): when set, they are the pod's
+		// requests whatever its containers ask for.
+		Resources resourceRequirements `json:"resources"`
 	} `json:"spec"`
 }
 
 type manifestContainer struct {
-	Name          string `json:"name"`
-	RestartPolicy string `json:"restartPolicy"`
-	Resources     struct {
-		Requests map[string]resource.Quantity `json:"requests"`
-		Limits   map[string]resource.Quantity `json:"limits"`
-	} `json:"resources"`
+	Name          string               `json:"name"`
+	RestartPolicy string               `json:"restartPolicy"`
+	Resources     resourceRequirements `json:"resources"`
+}
+
+type resourceRequirements struct {
+	Requests map[string]resource.Quantity `json:"requests"`
+	Limits   map[string]resource.Quantity `json:"limits"`
 }
 
 type scaleTargetRef struct {
 	Kind string `json:"kind"`
 	Name string `json:"name"`
 }
+
+// Why a workload is set aside rather than sent to the change-cost API, which can't price it.
+const (
+	reasonGeneratedName = "has only a generated name, so its base and head can't be matched"
+	reasonPodResources  = "sets pod-level resources, which are not priced yet"
+)
 
 // errWorkloadRef is returned for an Argo Rollout that takes its pod template from another workload.
 var errWorkloadRef = errors.New("uses spec.workloadRef, which is not supported yet")
@@ -102,10 +116,20 @@ func ExtractWorkloads(manifests []string, defaultNamespace string) ([]models.Wor
 	return ex.workloads, nil
 }
 
-// extracted is what one revision's manifests render: the workloads the change-cost API prices, and
-// the extended resources it does not price, such as nvidia.com/gpu.
+// extracted is what one revision's manifests render: the workloads the change-cost API prices, the
+// workloads it can't price, and the extended resources it does not price, such as nvidia.com/gpu.
 type extracted struct {
+	// workloads are the named workloads, those with pod-level resources included; keys holds each one's
+	// key, in the same order.
 	workloads []models.WorkloadSpec
+	keys      []string
+	// setAside holds, by key, the workloads the change-cost API can't price: those with only a generated
+	// name (keyed by kind, namespace and name prefix, and never in workloads) and those with pod-level
+	// resources.
+	setAside map[string]models.SkippedWorkload
+	// fingerprints describe, by key, the pods every workload runs: how many, and what each container and
+	// the pod as a whole request. Workloads with the same generated-name prefix share one.
+	fingerprints map[string]string
 	// unpriced maps a key of the workload, then a slash and the container, requests or limits, and
 	// resource (NUL-separated, as container and resource names may contain a slash) to the quantity in
 	// its canonical form, so 1Gi and 1024Mi compare equal, and the workload's pod count.
@@ -113,7 +137,7 @@ type extracted struct {
 }
 
 func extractManifests(manifests []string, defaultNamespace string) (extracted, error) {
-	var workloads []models.WorkloadSpec
+	var all []extractedWorkload
 	autoscaled := map[string]bool{}
 	// unpricedOf holds each workload's unpriced resources by container, until its pod count is known.
 	unpricedOf := map[string]map[string]string{}
@@ -146,8 +170,13 @@ func extractManifests(manifests []string, defaultNamespace string) (extracted, e
 			}
 			continue
 		}
-		if !supportedKinds[kindLower] || hdr.Metadata.Name == "" {
+		generated := hdr.Metadata.Name == "" && hdr.Metadata.GenerateName != ""
+		if !supportedKinds[kindLower] || (hdr.Metadata.Name == "" && !generated) {
 			continue
+		}
+		name := hdr.Metadata.Name
+		if generated {
+			name = hdr.Metadata.GenerateName
 		}
 
 		var obj workloadManifest
@@ -156,7 +185,12 @@ func extractManifests(manifests []string, defaultNamespace string) (extracted, e
 		}
 
 		if kindLower == "rollout" && obj.Spec.WorkloadRef != nil && obj.Spec.Template == nil {
-			return extracted{}, fmt.Errorf("rollout %q: %w", hdr.Metadata.Name, errWorkloadRef)
+			return extracted{}, fmt.Errorf("rollout %q: %w", name, errWorkloadRef)
+		}
+		workloadKey := hpaKey(hdr.Kind, cmp.Or(hdr.Metadata.Namespace, defaultNamespace), name)
+		if generated {
+			// A generated name never matches a scaleTargetRef, and the trailing * can't clash with a name.
+			workloadKey += "*"
 		}
 
 		tmpl := obj.Spec.Template
@@ -164,13 +198,17 @@ func extractManifests(manifests []string, defaultNamespace string) (extracted, e
 			tmpl = obj.Spec.JobTemplate.Spec.Template
 		}
 		var containers []models.ContainerSpec
+		var podRequests *models.Resources
 		if tmpl != nil {
-			workloadKey := hpaKey(hdr.Kind, cmp.Or(hdr.Metadata.Namespace, defaultNamespace), hdr.Metadata.Name)
+			if pr := tmpl.Spec.Resources; hasCPUOrMemory(pr) {
+				r := effectiveRequests(pr)
+				podRequests = &r
+			}
 			containersUnpriced := map[string]string{}
 			for _, c := range append(slices.Clone(tmpl.Spec.InitContainers), tmpl.Spec.Containers...) {
 				recordUnpriced(containersUnpriced, c.Name, c)
 			}
-			if len(containersUnpriced) > 0 {
+			if len(containersUnpriced) > 0 && !generated {
 				unpricedOf[workloadKey] = containersUnpriced
 			}
 			containers = make([]models.ContainerSpec, 0, len(tmpl.Spec.Containers)+len(tmpl.Spec.InitContainers))
@@ -180,14 +218,14 @@ func extractManifests(manifests []string, defaultNamespace string) (extracted, e
 				if strings.EqualFold(c.RestartPolicy, "Always") {
 					containers = append(containers, models.ContainerSpec{
 						Name:     c.Name,
-						Requests: effectiveRequests(c),
+						Requests: effectiveRequests(c.Resources),
 					})
 				}
 			}
 			for _, c := range tmpl.Spec.Containers {
 				containers = append(containers, models.ContainerSpec{
 					Name:     c.Name,
-					Requests: effectiveRequests(c),
+					Requests: effectiveRequests(c.Resources),
 				})
 			}
 		}
@@ -198,30 +236,128 @@ func extractManifests(manifests []string, defaultNamespace string) (extracted, e
 			replicas = &r
 		}
 
-		workloads = append(workloads, models.WorkloadSpec{
-			Kind:       hdr.Kind,
-			Name:       hdr.Metadata.Name,
-			Namespace:  hdr.Metadata.Namespace,
-			Replicas:   replicas,
-			Containers: containers,
+		all = append(all, extractedWorkload{
+			key:         workloadKey,
+			generated:   generated,
+			podRequests: podRequests,
+			spec: models.WorkloadSpec{
+				Kind:       hdr.Kind,
+				Name:       name,
+				Namespace:  hdr.Metadata.Namespace,
+				Replicas:   replicas,
+				Containers: containers,
+			},
 		})
 	}
 
-	unpriced := map[string]string{}
-	for i := range workloads {
-		w := &workloads[i]
-		workloadKey := hpaKey(w.Kind, cmp.Or(w.Namespace, defaultNamespace), w.Name)
-		if autoscaled[workloadKey] {
+	ex := extracted{
+		setAside:     map[string]models.SkippedWorkload{},
+		fingerprints: map[string]string{},
+		unpriced:     map[string]string{},
+	}
+	generatedPods := map[string][]string{}
+	for _, e := range all {
+		w := e.spec
+		if autoscaled[e.key] && !e.generated {
 			w.Autoscaled = true
 		}
 		// A pod's unpriced resources are used once per pod, so a change in how many pods run changes
 		// them as much as a change in the quantity does.
-		pods := podCount(*w)
-		for key, q := range unpricedOf[workloadKey] {
-			unpriced[workloadKey+"/"+key] = q + " x " + pods
+		pods := podCount(w)
+		for key, q := range unpricedOf[e.key] {
+			ex.unpriced[e.key+"/"+key] = q + " x " + pods
+		}
+		fingerprint := podFingerprint(w, e.podRequests)
+		switch {
+		case e.generated:
+			generatedPods[e.key] = append(generatedPods[e.key], fingerprint)
+			ex.setAside[e.key] = models.SkippedWorkload{Kind: w.Kind, Name: w.Name, Reason: reasonGeneratedName}
+			continue
+		case e.podRequests != nil:
+			ex.setAside[e.key] = models.SkippedWorkload{Kind: w.Kind, Name: w.Name, Reason: reasonPodResources}
+		}
+		ex.fingerprints[e.key] = fingerprint
+		ex.workloads = append(ex.workloads, w)
+		ex.keys = append(ex.keys, e.key)
+	}
+	// Workloads sharing a generated-name prefix can't be told apart, so they are compared as a group:
+	// adding, removing or changing any of them changes the group.
+	for key, fingerprints := range generatedPods {
+		slices.Sort(fingerprints)
+		ex.fingerprints[key] = strings.Join(fingerprints, "\n")
+	}
+	return ex, nil
+}
+
+// extractedWorkload is a workload as one revision's manifests render it, before autoscalers are applied.
+type extractedWorkload struct {
+	key         string
+	generated   bool
+	podRequests *models.Resources // nil when the pod sets no pod-level CPU or memory
+	spec        models.WorkloadSpec
+}
+
+// podFingerprint describes the pods a workload runs: how many, and what each container and, when set,
+// the pod as a whole request. Two workloads with the same fingerprint cost the same.
+func podFingerprint(w models.WorkloadSpec, podRequests *models.Resources) string {
+	parts := make([]string, 0, len(w.Containers)+2)
+	parts = append(parts, "pods="+podCount(w))
+	if podRequests != nil {
+		parts = append(parts, fmt.Sprintf("pod=%g,%g", podRequests.CPUCores, podRequests.MemoryBytes))
+	}
+	containers := make([]string, 0, len(w.Containers))
+	for _, c := range w.Containers {
+		containers = append(containers, fmt.Sprintf("%q=%g,%g", c.Name, c.Requests.CPUCores, c.Requests.MemoryBytes))
+	}
+	slices.Sort(containers)
+	return strings.Join(append(parts, containers...), " ")
+}
+
+// setAsideUnpriceable takes out of both revisions' workloads those the change-cost API can't price on
+// either side, and returns the ones among them whose pods differ between base and head, so that they
+// can be listed as not priced. One unchanged on both sides changes no cost, so it is not listed.
+func setAsideUnpriceable(base, head extracted) (baseWorkloads, headWorkloads []models.WorkloadSpec, changed []models.SkippedWorkload) {
+	both := maps.Clone(base.setAside)
+	maps.Copy(both, head.setAside)
+	for _, key := range slices.Sorted(maps.Keys(both)) {
+		if base.fingerprints[key] == head.fingerprints[key] {
+			continue
+		}
+		skipped, ok := head.setAside[key]
+		if !ok {
+			skipped = base.setAside[key]
+		}
+		changed = append(changed, skipped)
+	}
+	return keep(base, head.setAside), keep(head, base.setAside), changed
+}
+
+// keep returns the workloads of ex that neither ex nor other sets aside.
+func keep(ex extracted, other map[string]models.SkippedWorkload) []models.WorkloadSpec {
+	var out []models.WorkloadSpec
+	for i, w := range ex.workloads {
+		if _, ok := ex.setAside[ex.keys[i]]; ok {
+			continue
+		}
+		if _, ok := other[ex.keys[i]]; ok {
+			continue
+		}
+		out = append(out, w)
+	}
+	return out
+}
+
+// hasCPUOrMemory reports whether requirements request or limit CPU or memory.
+func hasCPUOrMemory(r resourceRequirements) bool {
+	for _, list := range []map[string]resource.Quantity{r.Requests, r.Limits} {
+		if _, ok := list["cpu"]; ok {
+			return true
+		}
+		if _, ok := list["memory"]; ok {
+			return true
 		}
 	}
-	return extracted{workloads: workloads, unpriced: unpriced}, nil
+	return false
 }
 
 // podCount describes how many pods a workload runs as far as its manifests show: "autoscaled" when an
@@ -302,19 +438,19 @@ func toJSON(raw string) ([]byte, error) {
 	return yaml.YAMLToJSON([]byte(trimmed))
 }
 
-// effectiveRequests returns a container's CPU and memory requests, defaulting an omitted request to
-// its corresponding limit the way Kubernetes admission defaulting does, while preserving an explicit
-// zero request.
-func effectiveRequests(c manifestContainer) models.Resources {
+// effectiveRequests returns the CPU and memory requests of a container or a pod, defaulting an omitted
+// request to its corresponding limit the way Kubernetes admission defaulting does, while preserving an
+// explicit zero request.
+func effectiveRequests(r resourceRequirements) models.Resources {
 	var res models.Resources
-	if q, ok := c.Resources.Requests["cpu"]; ok {
+	if q, ok := r.Requests["cpu"]; ok {
 		res.CPUCores = q.AsApproximateFloat64()
-	} else if q, ok := c.Resources.Limits["cpu"]; ok {
+	} else if q, ok := r.Limits["cpu"]; ok {
 		res.CPUCores = q.AsApproximateFloat64()
 	}
-	if q, ok := c.Resources.Requests["memory"]; ok {
+	if q, ok := r.Requests["memory"]; ok {
 		res.MemoryBytes = float64(q.Value())
-	} else if q, ok := c.Resources.Limits["memory"]; ok {
+	} else if q, ok := r.Limits["memory"]; ok {
 		res.MemoryBytes = float64(q.Value())
 	}
 	return res
