@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -35,8 +36,9 @@ type Destination struct {
 // one this destination is named after. A record measured there was not taken from a same-named namespace
 // of another cluster, so it is not what deleting the cost of a remote Application is for: the cluster
 // may only be quiet, or missing from the backend's list for a while.
+// Names are compared ignoring case, as cluster discovery does.
 func (d Destination) IsClusterOf(cluster string) bool {
-	return cluster != "" && cluster == d.Name
+	return cluster != "" && strings.EqualFold(cluster, d.Name)
 }
 
 // The local cluster's server URL and name in Argo CD, the cluster Argo CD runs in.

@@ -182,3 +182,26 @@ func TestSoleApplication(t *testing.T) {
 	_, ok = SoleApplication([]Application{web}, LocalOnly{}, "", "other")
 	assert.False(t, ok, "no application deploys there")
 }
+
+func TestDestination_IsClusterOf(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		dest    Destination
+		cluster string
+		want    bool
+	}{
+		{"same name", Destination{Name: "eks-prod"}, "eks-prod", true},
+		{"name differing in case", Destination{Name: "Eks-Prod"}, "eks-prod", true},
+		{"another cluster", Destination{Name: "eks-prod"}, "eks-far", false},
+		{"record without a cluster", Destination{Name: "eks-prod"}, "", false},
+		{"destination without a name", Destination{Server: "https://prod.example.com"}, "eks-prod", false},
+		{"neither named", Destination{}, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, tc.dest.IsClusterOf(tc.cluster))
+		})
+	}
+}
