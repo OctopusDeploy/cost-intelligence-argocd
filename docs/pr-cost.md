@@ -30,7 +30,7 @@ The step fails only when the Action cannot run at all: a required input is missi
 - The runner runs Linux: the Action runs in a Docker container.
 - An Argo CD token for the Action, stored as a GitHub secret ([Create the Argo CD token](#create-the-argo-cd-token)).
 
-The estimate is only as good as the baseline. An Application's "now" figure is its last measured cost; until Cost Intelligence has measured it, or while its record covers its whole namespace, the comment shows the change without a "now" or "after" figure and checks no budget.
+An Application's "now" figure is its last measured cost. Until Cost Intelligence has measured it, or while its record covers its whole namespace, the comment shows the change without a "now" or "after" figure and checks no budget.
 
 ## Create the Argo CD token
 
@@ -46,7 +46,7 @@ The Action makes three calls to Argo CD, each with the token:
 
 ### A local account (recommended)
 
-Create a local account that can only use API tokens, not log in. In `argocd-cm`:
+Create a local account that can use API tokens but cannot log in. In `argocd-cm`:
 
 ```yaml
 data:
@@ -112,9 +112,9 @@ jobs:
               - charts/web/**
 ```
 
-- Pin the Action to a full commit SHA, with the release tag in a comment, rather than to a tag that can move.
+- Pin the Action to a full commit SHA, with the release tag in a comment. A tag can be moved to another commit; a SHA cannot.
 - `pull-requests: write` lets the Action post and update its comment; `contents: read` keeps the token read-only for the rest of the repository.
-- The `concurrency` group cancels the run of an older commit when a new one is pushed. The Action already refuses to post for a commit that is no longer the head; the group also stops the older run early instead of letting it finish its estimate.
+- The `concurrency` group cancels the run of an older commit when a new one is pushed. The Action already refuses to post for a commit that is no longer the head; the group also stops the older run before it finishes its estimate.
 - The Action reads everything it needs through the GitHub and Argo CD APIs, so the job does not check out the repository.
 
 Use the `pull_request` event. Any event without a pull request fails the step. Under `pull_request_target`, pull requests from forks are still [skipped](#pull-requests-that-are-skipped).
@@ -183,10 +183,10 @@ For the last group, the comment gives only the kind of failure; the full error i
 
 The Action prices CPU and memory requests and replicas of Deployments, StatefulSets, DaemonSets, ReplicaSets, Argo Rollouts, Jobs and CronJobs. Workloads a HorizontalPodAutoscaler or a KEDA ScaledObject scales are priced at the pods measured, not at the replicas in the manifest. Some changes are not priced. When a pull request makes one of them, `estimate-status` is `partial` if something else in it was priced, and `none`, with an empty `monthly-change`, if nothing was:
 
-- **GPUs and other extended resources.** Requests for resources such as `nvidia.com/gpu` are not priced. A pull request that changes them gets a note naming the resource.
-- **Pod-level resources.** A workload that sets resources for the whole pod, rather than per container, is listed as not priced.
-- **Workloads with only a generated name.** A workload with `metadata.generateName` and no `metadata.name`, as Argo CD hook Jobs often have, gets a different name every time, so its base and head cannot be matched. It is listed as not priced.
-- **Workloads the service cannot price**, such as one that deploys to another namespace than its Application's.
+- Requests for GPUs and other extended resources, such as `nvidia.com/gpu`. A pull request that changes them gets a note naming the resource.
+- Resources set for the whole pod instead of per container. The workload is listed as not priced.
+- Workloads with `metadata.generateName` and no `metadata.name`, as Argo CD hook Jobs often have. Such a workload gets a different name every time, so its base and head cannot be matched, and it is listed as not priced.
+- Workloads the service cannot price, such as one that deploys to another namespace than its Application's.
 
 In each case, `monthly-change` covers only the workloads that were priced.
 
