@@ -29,6 +29,7 @@ dist/
 .serena/
 .impeccable/
 .junie/
+.codeagentswarm/
 
 # Dependencies
 node_modules/
