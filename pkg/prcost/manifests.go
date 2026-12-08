@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -86,13 +87,13 @@ type scaleTargetRef struct {
 	Name string `json:"name"`
 }
 
+// errWorkloadRef is returned for an Argo Rollout that takes its pod template from another workload.
+var errWorkloadRef = errors.New("uses spec.workloadRef, which is not supported yet")
+
 // ExtractWorkloads parses Argo CD's rendered manifests (JSON or YAML strings) into the pod-owning
 // workloads expected by POST /{app}/change-cost. Workloads targeted by a HorizontalPodAutoscaler or a
 // KEDA ScaledObject in the same manifest set are marked Autoscaled, normalizing omitted namespaces to
 // defaultNamespace.
-// errWorkloadRef is returned for an Argo Rollout that takes its pod template from another workload.
-var errWorkloadRef = errors.New("uses spec.workloadRef, which is not supported yet")
-
 func ExtractWorkloads(manifests []string, defaultNamespace string) ([]models.WorkloadSpec, error) {
 	ex, err := extractManifests(manifests, defaultNamespace)
 	if err != nil {
@@ -105,16 +106,17 @@ func ExtractWorkloads(manifests []string, defaultNamespace string) ([]models.Wor
 // the resources it does not price (everything but CPU and memory, such as nvidia.com/gpu).
 type extracted struct {
 	workloads []models.WorkloadSpec
-	// unpriced maps workload, container, requests or limits, and resource (NUL-separated, as container
-	// and resource names may contain a slash) to the quantity in its canonical form, so 1Gi and 1024Mi
-	// compare equal.
+	// unpriced maps a key of the workload, then a slash and the container, requests or limits, and
+	// resource (NUL-separated, as container and resource names may contain a slash) to the quantity in
+	// its canonical form, so 1Gi and 1024Mi compare equal, and the workload's pod count.
 	unpriced map[string]string
 }
 
 func extractManifests(manifests []string, defaultNamespace string) (extracted, error) {
 	var workloads []models.WorkloadSpec
 	autoscaled := map[string]bool{}
-	unpriced := map[string]string{}
+	// unpricedOf holds each workload's unpriced resources by container, until its pod count is known.
+	unpricedOf := map[string]map[string]string{}
 
 	for i, raw := range manifests {
 		if strings.TrimSpace(raw) == "" {
@@ -164,8 +166,12 @@ func extractManifests(manifests []string, defaultNamespace string) (extracted, e
 		var containers []models.ContainerSpec
 		if tmpl != nil {
 			workloadKey := hpaKey(hdr.Kind, cmp.Or(hdr.Metadata.Namespace, defaultNamespace), hdr.Metadata.Name)
+			containersUnpriced := map[string]string{}
 			for _, c := range append(slices.Clone(tmpl.Spec.InitContainers), tmpl.Spec.Containers...) {
-				recordUnpriced(unpriced, workloadKey+"/"+c.Name, c)
+				recordUnpriced(containersUnpriced, c.Name, c)
+			}
+			if len(containersUnpriced) > 0 {
+				unpricedOf[workloadKey] = containersUnpriced
 			}
 			containers = make([]models.ContainerSpec, 0, len(tmpl.Spec.Containers)+len(tmpl.Spec.InitContainers))
 			for _, c := range tmpl.Spec.InitContainers {
@@ -201,17 +207,38 @@ func extractManifests(manifests []string, defaultNamespace string) (extracted, e
 		})
 	}
 
+	unpriced := map[string]string{}
 	for i := range workloads {
 		w := &workloads[i]
-		ns := cmp.Or(w.Namespace, defaultNamespace)
-		if autoscaled[hpaKey(w.Kind, ns, w.Name)] {
+		workloadKey := hpaKey(w.Kind, cmp.Or(w.Namespace, defaultNamespace), w.Name)
+		if autoscaled[workloadKey] {
 			w.Autoscaled = true
+		}
+		// A pod's unpriced resources are used once per pod, so a change in how many pods run changes
+		// them as much as a change in the quantity does.
+		pods := podCount(*w)
+		for key, q := range unpricedOf[workloadKey] {
+			unpriced[workloadKey+"/"+key] = q + " x " + pods
 		}
 	}
 	return extracted{workloads: workloads, unpriced: unpriced}, nil
 }
 
-// recordUnpriced adds a container's requests and limits of every resource other than CPU and memory.
+// podCount describes how many pods a workload runs as far as its manifests show: "autoscaled" when an
+// autoscaler sets it, else its replicas, which default to 1 (a DaemonSet or Job has none, so it never
+// changes).
+func podCount(w models.WorkloadSpec) string {
+	if w.Autoscaled {
+		return "autoscaled"
+	}
+	if w.Replicas == nil {
+		return "1"
+	}
+	return strconv.Itoa(*w.Replicas)
+}
+
+// recordUnpriced adds a container's requests and limits of every resource other than CPU and memory,
+// keyed by container name, section and resource name, NUL-separated.
 func recordUnpriced(into map[string]string, containerKey string, c manifestContainer) {
 	for section, list := range map[string]map[string]resource.Quantity{"requests": c.Resources.Requests, "limits": c.Resources.Limits} {
 		for name, q := range list {
@@ -240,7 +267,7 @@ func changedUnpricedResources(base, head map[string]string) []string {
 	return slices.Sorted(maps.Keys(changed))
 }
 
-// resourceName is the resource a key of extracted.unpriced is about: its last NUL-separated part.
+// resourceName is the resource a key of extracted.unpriced is about: the part after its last NUL.
 func resourceName(key string) string {
 	return key[strings.LastIndexByte(key, 0)+1:]
 }

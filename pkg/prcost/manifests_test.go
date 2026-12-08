@@ -1,6 +1,8 @@
 package prcost
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -160,6 +162,17 @@ func TestChangedUnpricedResources(t *testing.T) {
 	pod := func(resources string) string {
 		return `{"kind":"Deployment","metadata":{"name":"api"},"spec":{"template":{"spec":{"containers":[{"name":"api","resources":` + resources + `}]}}}}`
 	}
+	// scaled renders the Deployment with the given replicas, or none when replicas is 0.
+	scaled := func(replicas int, resources string) string {
+		spec := ""
+		if replicas > 0 {
+			spec = fmt.Sprintf(`"replicas":%d,`, replicas)
+		}
+		return `{"kind":"Deployment","metadata":{"name":"api"},"spec":{` + spec + `"template":{"spec":{"containers":[{"name":"api","resources":` + resources + `}]}}}}`
+	}
+	gpu := `{"requests":{"cpu":"1"},"limits":{"nvidia.com/gpu":1}}`
+	cpuOnly := `{"requests":{"cpu":"1"}}`
+	hpa := `{"kind":"HorizontalPodAutoscaler","metadata":{"name":"api"},"spec":{"scaleTargetRef":{"kind":"Deployment","name":"api"}}}`
 	tests := []struct {
 		name       string
 		base, head string
@@ -169,13 +182,17 @@ func TestChangedUnpricedResources(t *testing.T) {
 		{"GPU request changed", pod(`{"requests":{"nvidia.com/gpu":"1"}}`), pod(`{"requests":{"nvidia.com/gpu":"2"}}`), []string{"nvidia.com/gpu"}},
 		{"same quantity written another way", pod(`{"limits":{"ephemeral-storage":"1Gi"}}`), pod(`{"limits":{"ephemeral-storage":"1024Mi"}}`), nil},
 		{"only CPU and memory change", pod(`{"requests":{"cpu":"1","memory":"1Gi"}}`), pod(`{"requests":{"cpu":"2","memory":"2Gi"}}`), nil},
+		{"GPU workload scaled", scaled(2, gpu), scaled(4, gpu), []string{"nvidia.com/gpu"}},
+		{"GPU workload's replicas set to the default", scaled(0, gpu), scaled(1, gpu), nil},
+		{"workload without a GPU scaled", scaled(2, cpuOnly), scaled(4, cpuOnly), nil},
+		{"GPU workload handed to an autoscaler", scaled(2, gpu), scaled(2, gpu) + "\x00" + hpa, []string{"nvidia.com/gpu"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			base, err := extractManifests([]string{tt.base}, "shop")
+			base, err := extractManifests(strings.Split(tt.base, "\x00"), "shop")
 			require.NoError(t, err)
-			head, err := extractManifests([]string{tt.head}, "shop")
+			head, err := extractManifests(strings.Split(tt.head, "\x00"), "shop")
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, changedUnpricedResources(base.unpriced, head.unpriced))
 		})

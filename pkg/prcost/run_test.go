@@ -265,6 +265,68 @@ func TestRun_NotesAGPUChangeThatIsNotPriced(t *testing.T) {
 	assert.Contains(t, gh.upsertedBody, "This PR also changes `nvidia.com/gpu` in `shop:checkout`, which is not priced.")
 }
 
+// A workload that holds a GPU and only changes its replicas changes how many GPUs it uses, which is
+// not priced, so the estimate is partial.
+func TestRun_ScalingAGPUWorkloadIsPartial(t *testing.T) {
+	t.Parallel()
+
+	checkout := models.AppRef{Namespace: "shop", Name: "checkout"}
+	deployment := func(replicas int, limits string) string {
+		return fmt.Sprintf(`{"kind":"Deployment","metadata":{"name":"api"},"spec":{"replicas":%d,"template":{"spec":{"containers":[`+
+			`{"name":"api","resources":{"requests":{"cpu":"1","memory":"1Gi"},"limits":%s}}]}}}}`, replicas, limits)
+	}
+	scaled := models.WorkloadChange{Kind: "Deployment", Name: "api", Change: models.WorkloadChanged}
+	pricedScale := scaled
+	pricedScale.MonthlyChange = new(80.0)
+
+	tests := []struct {
+		name       string
+		limits     string
+		change     models.WorkloadChange
+		monthly    float64
+		wantStatus EstimateStatus
+		wantNote   bool
+	}{
+		{name: "GPU workload, scale priced", limits: `{"nvidia.com/gpu":1}`, change: pricedScale, monthly: 80, wantStatus: StatusPartial, wantNote: true},
+		{name: "GPU workload, nothing priced", limits: `{"nvidia.com/gpu":1}`, change: scaled, wantStatus: StatusNone, wantNote: true},
+		{name: "no GPU", limits: `{}`, change: pricedScale, monthly: 80, wantStatus: StatusComplete},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			argo := &fakeArgoCD{
+				apps: map[models.AppRef]ApplicationInfo{checkout: {Project: "commerce", DestinationNamespace: "shop"}},
+				manifests: map[string][]string{
+					"shop:checkout@aaaaaaa": {deployment(2, tt.limits)},
+					"shop:checkout@bbbbbbb": {deployment(4, tt.limits)},
+				},
+				costs: map[models.AppRef]models.ChangeCost{checkout: {
+					Scope: models.ScopeApplication, MonthlyChange: tt.monthly,
+					Workloads: []models.WorkloadChange{tt.change},
+				}},
+			}
+			gh := &fakeGitHub{files: []string{"apps/checkout/values.yaml"}}
+
+			res, err := Run(context.Background(), Config{
+				Event: PullRequestEvent{
+					RepoFullName: "acme/gitops", Number: 9, BaseSHA: "aaaaaaa", HeadSHA: "bbbbbbb",
+					BaseRepoFullName: "acme/gitops", HeadRepoFullName: "acme/gitops",
+				},
+				Apps:    []AppMapping{{App: checkout, Patterns: []string{"apps/**"}}},
+				Figures: FiguresFull,
+			}, argo, gh)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantStatus, res.Status)
+			note := "This PR also changes `nvidia.com/gpu` in `shop:checkout`, which is not priced."
+			if tt.wantNote {
+				assert.Contains(t, gh.upsertedBody, note)
+			} else {
+				assert.NotContains(t, gh.upsertedBody, note)
+			}
+		})
+	}
+}
+
 func TestSummarizeEstimates(t *testing.T) {
 	t.Parallel()
 
