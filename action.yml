@@ -1,5 +1,5 @@
 name: 'Cost Intelligence for Argo CD — PR Cost'
-description: 'Estimates the monthly Kubernetes cost of a pull request using this cluster''s measured OpenCost rates and posts or updates a PR comment.'
+description: 'Estimates the monthly Kubernetes cost of a pull request using this cluster''s measured OpenCost rates and posts or updates a PR comment. Run it in a concurrency group per pull request with cancel-in-progress, so an older run cannot overwrite a newer one''s comment.'
 author: 'Octopus Deploy'
 
 branding:
@@ -49,7 +49,7 @@ outputs:
   apps-estimated:
     description: 'Number of applications whose cost change was estimated, fully or in part.'
   comment-id:
-    description: 'ID of the pull request comment created or updated (0 when no comment was posted).'
+    description: 'ID of the pull request comment created or updated (0 when no comment was posted, including when a newer commit was pushed while this run was estimating; that commit''s run owns the comment).'
 
 runs:
   using: 'docker'

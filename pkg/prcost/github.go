@@ -147,6 +147,8 @@ func NewGitHubClient(apiURL, token, commentAuthor string) *GitHubClient {
 // and previous paths for renamed files so removed workloads are still matched.
 func (c *GitHubClient) ListPRFiles(ctx context.Context, repo string, prNumber int) ([]string, error) {
 	var files []string
+	listed := 0
+	lastFull := false
 	for page := 1; page <= maxGitHubPages; page++ {
 		endpoint := fmt.Sprintf("%s/repos/%s/pulls/%d/files?per_page=100&page=%d", c.apiURL, repo, prNumber, page)
 		var batch []struct {
@@ -159,16 +161,55 @@ func (c *GitHubClient) ListPRFiles(ctx context.Context, repo string, prNumber in
 		for _, f := range batch {
 			if f.Filename != "" {
 				files = append(files, f.Filename)
+				listed++
 			}
 			if f.PreviousFilename != "" && f.PreviousFilename != f.Filename {
 				files = append(files, f.PreviousFilename)
 			}
 		}
-		if len(batch) < 100 {
+		lastFull = len(batch) == 100
+		if !lastFull {
 			break
 		}
 	}
+	if lastFull {
+		// GitHub lists at most 3,000 files of a pull request. An application whose files were left out
+		// would be reported as unchanged, so a list cut short fails the run instead.
+		pr, err := c.pullRequest(ctx, repo, prNumber)
+		if err != nil {
+			return nil, err
+		}
+		if pr.ChangedFiles > listed {
+			return nil, fmt.Errorf("GitHub lists only %d of its %d changed files, so applications could be missed", listed, pr.ChangedFiles)
+		}
+	}
 	return files, nil
+}
+
+// HeadIsCurrent reports whether sha is still the pull request's head commit on GitHub, so a run for an
+// older commit does not overwrite the comment of the run for a newer one.
+func (c *GitHubClient) HeadIsCurrent(ctx context.Context, repo string, prNumber int, sha string) (bool, error) {
+	pr, err := c.pullRequest(ctx, repo, prNumber)
+	if err != nil {
+		return false, err
+	}
+	return pr.Head.SHA == sha, nil
+}
+
+type pullRequestState struct {
+	ChangedFiles int `json:"changed_files"`
+	Head         struct {
+		SHA string `json:"sha"`
+	} `json:"head"`
+}
+
+func (c *GitHubClient) pullRequest(ctx context.Context, repo string, prNumber int) (pullRequestState, error) {
+	var pr pullRequestState
+	endpoint := fmt.Sprintf("%s/repos/%s/pulls/%d", c.apiURL, repo, prNumber)
+	if err := c.doJSON(ctx, http.MethodGet, endpoint, nil, &pr); err != nil {
+		return pullRequestState{}, err
+	}
+	return pr, nil
 }
 
 // MergeBase resolves the common ancestor commit SHA between baseSHA and headSHA so base manifests

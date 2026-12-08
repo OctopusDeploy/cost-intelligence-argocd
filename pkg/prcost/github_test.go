@@ -3,10 +3,12 @@ package prcost
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -346,4 +348,56 @@ func TestGitHubClient_UpsertCommentCleanupFailureDoesNotFailTheRun(t *testing.T)
 			assert.NotEmpty(t, logged)
 		})
 	}
+}
+
+// fullPullRequest answers GitHub's file list with full pages of 100 files up to its cap of 3,000, and
+// the pull request itself with changedFiles and head.
+func fullPullRequest(t *testing.T, changedFiles int, head string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/repos/acme/gitops/pulls/42/files":
+			page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+			batch := []map[string]string{}
+			for i := range 100 {
+				if n := (page-1)*100 + i; n < min(changedFiles, 3000) {
+					batch = append(batch, map[string]string{"filename": fmt.Sprintf("apps/f%d.yaml", n)})
+				}
+			}
+			_ = json.NewEncoder(w).Encode(batch)
+		case "/repos/acme/gitops/pulls/42":
+			_ = json.NewEncoder(w).Encode(map[string]any{"changed_files": changedFiles, "head": map[string]string{"sha": head}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestGitHubClient_ListPRFilesFailsWhenGitHubCannotListThemAll(t *testing.T) {
+	t.Parallel()
+
+	files, err := NewGitHubClient(fullPullRequest(t, 3000, "bbbbbbb").URL, "gh-token", "").ListPRFiles(context.Background(), "acme/gitops", 42)
+	require.NoError(t, err, "exactly 3,000 files are all listed")
+	assert.Len(t, files, 3000)
+
+	_, err = NewGitHubClient(fullPullRequest(t, 3500, "bbbbbbb").URL, "gh-token", "").ListPRFiles(context.Background(), "acme/gitops", 42)
+	require.Error(t, err, "a list cut short could miss an application's files and report no change")
+	assert.Contains(t, err.Error(), "3000 of its 3500 changed files")
+}
+
+func TestGitHubClient_HeadIsCurrent(t *testing.T) {
+	t.Parallel()
+
+	cli := NewGitHubClient(fullPullRequest(t, 1, "bbbbbbb").URL, "gh-token", "")
+
+	current, err := cli.HeadIsCurrent(context.Background(), "acme/gitops", 42, "bbbbbbb")
+	require.NoError(t, err)
+	assert.True(t, current)
+
+	current, err = cli.HeadIsCurrent(context.Background(), "acme/gitops", 42, "aaaaaaa")
+	require.NoError(t, err)
+	assert.False(t, current, "a newer commit was pushed since the run started")
 }

@@ -57,6 +57,13 @@ type fakeGitHub struct {
 	existingID   int64
 	upsertedBody string
 	upsertCount  int
+	// liveHead is the pull request's head on GitHub when the comment is posted; empty means the
+	// event's own head.
+	liveHead string
+}
+
+func (f *fakeGitHub) HeadIsCurrent(_ context.Context, _ string, _ int, sha string) (bool, error) {
+	return f.liveHead == "" || f.liveHead == sha, nil
 }
 
 func (f *fakeGitHub) ListPRFiles(_ context.Context, _ string, _ int) ([]string, error) {
@@ -452,4 +459,42 @@ func TestRun_FailureReasonsKeepErrorsInTheLog(t *testing.T) {
 	assert.Contains(t, logs.String(), internalURL+"/api/v1/applications/unread")
 	assert.Contains(t, logs.String(), internalURL+"/api/v1/applications/unrendered/manifests")
 	assert.Contains(t, logs.String(), internalURL+"/extensions/cost-intel/api/cost-analysis/unpriced/change-cost")
+}
+
+func TestRun_PostsNothingWhenANewerCommitWasPushed(t *testing.T) {
+	t.Parallel()
+
+	checkout := models.AppRef{Namespace: "shop", Name: "checkout"}
+	event := PullRequestEvent{
+		RepoFullName: "acme/gitops", Number: 9, BaseSHA: "aaaaaaa", HeadSHA: "bbbbbbb",
+		BaseRepoFullName: "acme/gitops", HeadRepoFullName: "acme/gitops",
+	}
+	apps := []AppMapping{{App: checkout, Patterns: []string{"apps/**"}}}
+	argo := &fakeArgoCD{
+		apps: map[models.AppRef]ApplicationInfo{checkout: {Project: "commerce", DestinationNamespace: "shop"}},
+		manifests: map[string][]string{
+			"shop:checkout@aaaaaaa": {`{"kind":"Deployment","metadata":{"name":"api","namespace":"shop"},"spec":{"replicas":2,"template":{"spec":{"containers":[{"name":"api","resources":{"requests":{"cpu":"500m"}}}]}}}}`},
+			"shop:checkout@bbbbbbb": {`{"kind":"Deployment","metadata":{"name":"api","namespace":"shop"},"spec":{"replicas":4,"template":{"spec":{"containers":[{"name":"api","resources":{"requests":{"cpu":"500m"}}}]}}}}`},
+		},
+		costs: map[models.AppRef]models.ChangeCost{checkout: {
+			Scope: models.ScopeApplication, CurrentMonthly: new(400.0), MonthlyChange: 80,
+			Workloads: []models.WorkloadChange{{Kind: "Deployment", Name: "api", Change: models.WorkloadChanged, Basis: models.BasisMeasured, MonthlyChange: new(80.0)}},
+		}},
+	}
+
+	// The run for the newer commit owns the comment, so this one leaves it alone.
+	gh := &fakeGitHub{files: []string{"apps/checkout/deploy.yaml"}, liveHead: "ccccccc"}
+	res, err := Run(context.Background(), Config{Event: event, Apps: apps, Figures: FiguresFull}, argo, gh)
+	require.NoError(t, err)
+	assert.Zero(t, gh.upsertCount)
+	assert.Zero(t, res.CommentID)
+	assert.Equal(t, StatusComplete, res.Status, "the outputs still describe this commit's estimate")
+	assert.InDelta(t, 80.0, res.MonthlyChange, 1e-9)
+
+	// Nor does it replace an earlier comment with "no change" when its own commit matched nothing.
+	ghNoMatch := &fakeGitHub{files: []string{"README.md"}, existingID: 55, liveHead: "ccccccc"}
+	res, err = Run(context.Background(), Config{Event: event, Apps: apps, Figures: FiguresFull}, argo, ghNoMatch)
+	require.NoError(t, err)
+	assert.Zero(t, ghNoMatch.upsertCount)
+	assert.Zero(t, res.CommentID)
 }

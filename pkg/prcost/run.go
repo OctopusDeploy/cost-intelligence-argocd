@@ -21,6 +21,7 @@ type GitHub interface {
 	MergeBase(ctx context.Context, repo, baseSHA, headSHA string) (string, error)
 	FindComment(ctx context.Context, repo string, prNumber int) (int64, bool, error)
 	UpsertComment(ctx context.Context, repo string, prNumber int, body string) (int64, error)
+	HeadIsCurrent(ctx context.Context, repo string, prNumber int, sha string) (bool, error)
 }
 
 // Config configures one Action execution.
@@ -89,7 +90,7 @@ func Run(ctx context.Context, cfg Config, argocd ArgoCD, gh GitHub) (Result, err
 			HeadSHA: cfg.Event.HeadSHA,
 			Figures: cfg.Figures,
 		})
-		id, err := gh.UpsertComment(ctx, cfg.Event.RepoFullName, cfg.Event.Number, body)
+		id, err := publish(ctx, cfg, gh, body, logf)
 		if err != nil {
 			return Result{}, fmt.Errorf("update pull request comment: %w", err)
 		}
@@ -120,7 +121,7 @@ func Run(ctx context.Context, cfg Config, argocd ArgoCD, gh GitHub) (Result, err
 		Apps:    estimates,
 		Skipped: skipped,
 	})
-	id, err := gh.UpsertComment(ctx, cfg.Event.RepoFullName, cfg.Event.Number, body)
+	id, err := publish(ctx, cfg, gh, body, logf)
 	if err != nil {
 		return Result{}, fmt.Errorf("post pull request comment: %w", err)
 	}
@@ -133,6 +134,22 @@ func Run(ctx context.Context, cfg Config, argocd ArgoCD, gh GitHub) (Result, err
 		CommentID:     id,
 		CommentBody:   body,
 	}, nil
+}
+
+// publish posts or updates the cost comment, unless a newer commit was pushed to the pull request
+// since this run started: the run for that commit owns the comment, and an older estimate posted after
+// it would replace it. It returns 0 when it posts nothing. This narrows the race between runs; a
+// concurrency group on the workflow, cancelling the older run, closes most of what is left.
+func publish(ctx context.Context, cfg Config, gh GitHub, body string, logf func(string, ...any)) (int64, error) {
+	current, err := gh.HeadIsCurrent(ctx, cfg.Event.RepoFullName, cfg.Event.Number, cfg.Event.HeadSHA)
+	if err != nil {
+		return 0, fmt.Errorf("read the pull request's head: %w", err)
+	}
+	if !current {
+		logf("A newer commit than %s was pushed to pull request #%d; leaving the comment to its run", cfg.Event.HeadSHA, cfg.Event.Number)
+		return 0, nil
+	}
+	return gh.UpsertComment(ctx, cfg.Event.RepoFullName, cfg.Event.Number, body)
 }
 
 // seeLog ends the reason for a failure whose error stays out of the comment: errors can carry the
