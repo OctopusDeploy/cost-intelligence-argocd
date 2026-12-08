@@ -29,7 +29,8 @@ func ParseApps(raw, defaultNamespace string) ([]AppMapping, error) {
 		return nil, errors.New("apps input is empty")
 	}
 	var entries map[string]any
-	if err := yaml.Unmarshal([]byte(raw), &entries); err != nil {
+	// Strict decoding rejects a key listed twice, which would otherwise keep only its last patterns.
+	if err := yaml.UnmarshalStrict([]byte(raw), &entries); err != nil {
 		return nil, fmt.Errorf("parse apps YAML: %w", err)
 	}
 	if len(entries) == 0 {

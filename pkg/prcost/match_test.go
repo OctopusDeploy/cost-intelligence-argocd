@@ -45,6 +45,7 @@ func TestParseApps_Errors(t *testing.T) {
 		{"empty map", "{}", "no applications"},
 		{"invalid yaml", ":\n  - [", "parse apps YAML"},
 		{"bad ref", "shop::web: apps/**", "invalid application reference"},
+		{"same key twice", "shop:web: apps/web/**\nshop:web: base/**", "parse apps YAML"},
 		{"duplicate after default namespace", "argocd:web: a/**\nweb: b/**", "more than once"},
 		{"empty list", "shop:web: []", "no path patterns"},
 		{"empty string", "shop:web: ''", "empty path pattern"},
