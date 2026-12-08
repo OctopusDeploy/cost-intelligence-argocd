@@ -1,38 +1,31 @@
 # CLAUDE.md
 
-Guidance for AI coding assistants (and a quick reference for humans) working in this repository. For setup see [docs/installation.md](docs/installation.md); for internals (components, data flows, design decisions) see [docs/architecture.md](docs/architecture.md); for running tests and a local cluster see [docs/development.md](docs/development.md); for the contribution process see [CONTRIBUTING.md](CONTRIBUTING.md).
+Guidance for AI coding assistants working in this repository. Setup: [Installation](docs/installation.md). Internals and the reasons behind the rules below: [Architecture](docs/architecture.md). Local setup, a cluster and troubleshooting: [Development](docs/development.md). Process: [CONTRIBUTING.md](CONTRIBUTING.md). Plugin details: [ui/README.md](ui/README.md).
 
 ## Overview
 
-A Kubernetes-native service that records the actual cost of Argo CD applications. Argo CD Notifications posts a webhook after each sync; the service queries OpenCost, stores the result in PostgreSQL and serves it over a REST API to a React plugin embedded in the Argo CD UI.
+A Kubernetes-native service that records the actual cost of Argo CD applications. Argo CD Notifications posts a webhook after each sync; the service queries OpenCost, stores the result in PostgreSQL and serves it over a REST API to a React plugin in the Argo CD UI.
 
-- **Backend:** Go, chi v5, PostgreSQL (`cmd/`, `pkg/`)
-- **UI plugin:** React + TypeScript, built with webpack (`ui/`)
-- **Deploy:** Helm chart (`helm/`) and raw manifests (`deploy/`); `mock-opencost-server.js` is the local OpenCost (copied into `deploy/mock-opencost.yaml` by `make sync-mock`, which CI checks)
+- **Backend:** Go, chi v5, PostgreSQL (`cmd/`, `pkg/`). **UI plugin:** React + TypeScript, webpack (`ui/`).
+- **Deploy:** Helm chart (`helm/`), raw manifests (`deploy/`). `mock-opencost-server.js` is the local OpenCost, copied into `deploy/mock-opencost.yaml` by `make sync-mock` (CI checks it).
 
 ## Commands
 
 ```bash
-make build            # go build -> bin/cost-intelligence-argocd
-make test             # go test -v ./...
-make test-integration # + -tags=integration: storage (testcontainers, needs Docker) and OpenCost client (skipped unless an OpenCost or the mock is on :9003)
-make lint             # golangci-lint run ./...
-make fmt              # go fmt ./...
+make build / make test / make lint / make fmt
+make test-integration # storage via testcontainers (needs Docker); OpenCost client tests skip unless the mock answers on :9003 (docker compose up -d mock-opencost)
 docker compose up -d  # service :8080 + PostgreSQL + mock OpenCost :9003
-
-go test -v -run TestName ./pkg/server/...   # a single test
+go test -v -run TestName ./pkg/server/...
+make docs             # docs site; fails on a broken link or anchor
 ```
 
-UI (`cd ui`): `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.
+`make lint` runs every linter (Go, UI, Helm, Prometheus rules, workflows, manifests, Dockerfiles, scripts). UI (`cd ui`): a change is done when `npm run lint`, `knip`, `duplicates`, `typecheck`, `test` and `build` all pass and `find src -name '*.d.ts'` prints nothing.
 
 ## Request flow
 
 ```
-sync-succeeded event → Argo CD Notifications
-  → POST /api/cost-analysis/on-sync          (202 returned immediately)
-  → background goroutine:
-      wait 5s → query OpenCost (/allocation, 24h window; namespace cost, efficiency, pods)
-      → project to a 30-day month → upsert into cost_actuals
+sync-succeeded → Argo CD Notifications → POST /api/cost-analysis/on-sync (202 at once)
+  → goroutine: wait 5s → OpenCost /allocation (24h window) → project to a 30-day month → upsert cost_actuals
   → REST API serves stored records
 ```
 
@@ -40,83 +33,96 @@ sync-succeeded event → Argo CD Notifications
 
 | Package | Responsibility |
 |---|---|
-| `cmd/` | Entry point. `MODE=api`: config → DB → OpenCost client → SyncHook → HTTP server, plus `/metrics`. `MODE=exporter`: the cost exporter |
-| `pkg/config` | Environment parsing (`envconfig`) and DSN |
+| `cmd/` | Entry. `MODE=api`: config → DB → OpenCost client → SyncHook → HTTP server, plus `/metrics`. `MODE=exporter`: the cost exporter |
+| `pkg/config` | Env parsing (`envconfig`), DSN |
 | `pkg/models` | Shared types: `CostActual`, `SyncNotification`, `CloudServiceEstimate`, ... |
 | `pkg/server` | Router, auth middleware, handlers |
-| `pkg/hook` | Sync orchestration: delay → OpenCost query → storage write |
-| `pkg/opencost` | OpenCost allocation client and cost transformation |
+| `pkg/hook` | Sync orchestration: delay → OpenCost → storage |
+| `pkg/opencost` | Allocation client and cost transformation |
 | `pkg/cloudcost` | Normalises IaC cost JSON (Infracost) into `CloudServiceEstimate` |
-| `pkg/storage` | `CostStorage` interface and PostgreSQL implementation |
-| `pkg/backfill` | At startup, measures each local Application without a cost record (`measured_on = 'install'`), one replica at a time under an advisory lock |
-| `pkg/history` | Daily cost history: `Recorder` stores each app's cost per UTC day, `Daily` serves `/daily` |
-| `pkg/telemetry` | Each API replica's own Prometheus metrics (requests, webhooks, measurements, OpenCost and DB calls, history runs); nil-safe |
-| `pkg/exporter` | Singleton exporter: lists Applications live, measures each namespace over the last hour, exports each app's cost per hour |
+| `pkg/storage` | `CostStorage` interface, PostgreSQL implementation |
+| `pkg/backfill` | At startup measures each local Application without a record (`measured_on = 'install'`), one replica at a time under an advisory lock |
+| `pkg/history` | `Recorder` stores each app's cost per UTC day; `Daily` serves `/daily` |
+| `pkg/telemetry` | Each API replica's own Prometheus metrics; nil-safe |
+| `pkg/exporter` | Singleton exporter: lists Applications live, exports each app's cost per hour over the last hour |
 | `pkg/rightsizing` | VPA recommendations (`KubeLister`) priced from OpenCost (`Recommend`) |
-| `pkg/changecost` | Prices a proposed change to an app's workloads (base and head, from CI) at the rates OpenCost measured; stores nothing |
+| `pkg/changecost` | Prices a proposed change to an app's workloads (base vs head, from CI); stores nothing |
 
 ## Design rules
 
-These are the invariants most likely to be broken by a well-meant change.
+Invariants a well-meant change most often breaks. [Architecture](docs/architecture.md) explains them.
 
-**Monthly projection.** OpenCost is queried with a 24h window and costs are projected onto a 30-day month from the period it actually has data for (`monthlyFactor` / `measuredPeriod` in `pkg/opencost/client.go`). A namespace younger than a day gets a larger factor. Never multiply an OpenCost cost by a fixed 30.
+**Monthly projection.** OpenCost is queried over 24h and projected to a 30-day month from the period it actually has data for (`monthlyFactor` / `measuredPeriod`, `pkg/opencost/client.go`); a namespace younger than a day gets a larger factor. Never multiply by a fixed 30.
 
-**Namespace vs. application scope.** A cost record's own columns measure the whole deployment namespace; `app_json` (`CostActual.App`) holds the application's share: the pods of the controllers Argo CD lists in the webhook's `resources`, matched by `models.ManagedResources.OwnsPod`.
-- Both are measured from one pod-level answer (`PodAllocations.Namespace` and `ForApplication`): OpenCost rounds every allocation on its own, so a namespace read apart from its pods can come out below its only application. The namespace query is only the fallback when the pods can't be read.
-- Aggregate namespaces once (`ListNamespaces`). Summing records across apps in one namespace double-counts.
-- Each pod goes to one application (`ownedAllocations`): pods its listed controllers own, operator-generated workloads by owner label (`OWNER_LABELS`, `models.OwnsPodAmong`, which leaves a pod to the other applications of the namespace when one of them owns it too, `exporter.PeerWorkloads`), and, only for the namespace's sole application (`exporter.SoleApplication`), unowned pods carrying one of `UNOWNED_POD_LABELS`. `UNMANAGED_GROUP_LABELS` only changes how pods are listed.
-- App routes serve `CostActual.ForApplication()` (`scope: "application"`, or `"namespace"` for old records without `app_json`). Never mix the two scopes in one comparison (`comparableHistory`).
-- The notifications template must send `{{.app.spec.destination.namespace}}` (where the app deploys), the app's `resources` and its destination cluster (`destinationServer`, `destinationName`); see `deploy/argocd-notifications-patch.yaml`.
+**Namespace vs. application scope.** A record's own columns measure the whole deployment namespace; `app_json` (`CostActual.App`) holds the app's share: pods of the controllers in the webhook's `resources` (`models.ManagedResources.OwnsPod`).
+- Measure both from one pod-level answer (`PodAllocations.Namespace` / `ForApplication`); the namespace query is only the fallback when pods can't be read (separate rounding can put a namespace below its only app).
+- Aggregate namespaces once (`ListNamespaces`); summing app records in one namespace double-counts.
+- Each pod goes to one app (`ownedAllocations`): pods its controllers own; operator workloads by `OWNER_LABELS` (`models.OwnsPodAmong`, which yields a pod another app of the namespace also owns, `exporter.PeerWorkloads`); and, only for the sole app (`exporter.SoleApplication`), unowned pods with a `UNOWNED_POD_LABELS` label. `UNMANAGED_GROUP_LABELS` only changes how pods are listed.
+- App routes serve `CostActual.ForApplication()` (`scope: "application"`, or `"namespace"` for old records without `app_json`). Never mix scopes in one comparison (`comparableHistory`).
+- The notifications template sends `{{.app.spec.destination.namespace}}`, the app's `resources`, `destinationServer` and `destinationName` (`deploy/argocd-notifications-patch.yaml`).
 
-**Only this cluster.** OpenCost measures the cluster it runs in. An Application deploying elsewhere (`exporter.Destination.Local`, `hook.DeploysHere`) is never measured, by the webhook, the exporter or the startup backfill, and the history recorder never records it: a same-named namespace here is not its namespace. It is expected, so it is never counted as an error. With `PRUNE_REMOTE_COST` (off by default, as it can't be undone), cost already stored for one is deleted (`DeleteMeasurements`) by the backfill and the recorder, driven only by the live Application list, never by a webhook. The tab shows `RemoteClusterPanel` for it (`otherCluster` in `ui/src/utils/destination.ts`, the same rule).
+**Only this cluster.** An Application deploying elsewhere (`exporter.Destination.Local`, `hook.DeploysHere`) is never measured (webhook, exporter, backfill) nor recorded by history; a same-named local namespace is not its namespace. This is expected, never an error. With `PRUNE_REMOTE_COST` (off by default, irreversible) the backfill and recorder delete its stored cost (`DeleteMeasurements`), driven only by the live Application list, never a webhook. The UI shows `RemoteClusterPanel` (`otherCluster` in `ui/src/utils/destination.ts`, same rule).
 
-**Application identity.** An application is its `application_namespace` plus its name: with apps-in-any-namespace, `team-a:web` and `team-b:web` differ. Every per-app query filters on both, and anything grouped "per app" groups by both.
+**Application identity** is `application_namespace` plus name (`team-a:web` ≠ `team-b:web`). Every per-app query filters, and every per-app grouping groups, on both.
 
-**Idempotent writes.** `cost_actuals` upserts with `ON CONFLICT (id) DO UPDATE`, so replayed webhooks are safe. Replicas of the history recorder may run at once for the same reason.
+**Idempotent writes.** `cost_actuals` upserts `ON CONFLICT (id) DO UPDATE`, so replayed webhooks are safe; history recorder replicas may run at once for the same reason.
 
-**Storage behind an interface.** Depend on `storage.CostStorage`, never on the PostgreSQL type. Schema changes are numbered up/down migrations in `pkg/storage/migrations/`.
+**Storage behind an interface.** Depend on `storage.CostStorage`, never the PostgreSQL type. Schema changes are numbered up/down migrations in `pkg/storage/migrations/`.
 
-**Measured at install.** Only a sync or the startup backfill writes `cost_actuals`. A backfilled record has `measured_on = 'install'` and no sync timestamp in the API (the column holds its measurement time, so older replicas can still read it during a rollout); it is only ever a first record (`SaveFirstActual`), and it is never the baseline of a change since the last sync (`measuredAtInstall` in the UI); anomalies may still use it.
+**Measured at install.** Only a sync or the backfill writes `cost_actuals`. A backfilled record has `measured_on = 'install'`, no sync timestamp in the API (the column holds its measurement time for older replicas during a rollout), is only ever a first record (`SaveFirstActual`) and never the baseline of a change since the last sync (`measuredAtInstall` in the UI); anomalies may use it.
 
-**Daily history.** OpenCost keeps only the days its Prometheus retains, so `history.Recorder` stores each app's cost per UTC day in `cost_daily` (progress in `cost_daily_progress`). Days are stored with their scope and never served in another. `DAILY_HISTORY_DAYS` (default 400, `0` = off) bounds retention.
+**Daily history.** OpenCost keeps only what its Prometheus retains, so `history.Recorder` stores each app's cost per UTC day in `cost_daily` (progress in `cost_daily_progress`). Days keep their scope and are never served in another. `DAILY_HISTORY_DAYS` (default 400, `0` = off) bounds retention.
 
-**Rightsizing.** `/rightsizing` reads `VerticalPodAutoscaler`s in the app's namespace and matches them to the app's controllers. Only a VPA in `Off` mode is advice, and only once its recommendation has a day of history (`minHistory`; before that the workload is `learning`). Current requests and savings come from OpenCost's per-container allocations, not manifests. Requests only; limits are never suggested. Without the VPA API, permission or an in-cluster config the answer is `available: false`.
+**Rightsizing.** `/rightsizing` matches `VerticalPodAutoscaler`s in the app's namespace to its controllers. Only an `Off`-mode VPA is advice, once its recommendation has a day of history (`minHistory`; before that `learning`). Current requests and savings come from OpenCost per-container allocations, not manifests. Requests only, never limits. Without the VPA API, permission or in-cluster config: `available: false`.
 
-**Change cost.** `POST /{appName}/change-cost` takes the workloads an app's manifests render at a base and a head revision (a pull request) and prices the difference; it writes nothing. Base is compared with head, never with live state. A workload is priced at the rate its own pods were charged, else the namespace's average (`changecost.NamespaceRate`), else the cluster's (`GetClusterRate`), billed at the larger of request and measured use and projected over `opencost.MonthHours`. Only pods the app owns (the live Application's workloads, and its destination namespace when it names one; the record's only when the Application isn't listed) show a workload's use; the namespace and resources never come from the caller, and the route fails with 503 when the Applications can't be listed, outside a cluster too. Workloads that name no namespace take the app's before duplicates are checked. Costs that are zero or negative set no rate. Autoscaled workloads and DaemonSets run the pods measured over the period their runs cover (a rollout replaces pods, it does not add them); Jobs and CronJobs the pods measured over the day. An app deploying to another cluster gets `notEstimated`; a namespace-scope record gives no `currentMonthly`.
+**Change cost.** `POST /{appName}/change-cost` prices base vs head workloads (never live state) and writes nothing.
+- Rate: the workload's own pods, else `changecost.NamespaceRate`, else `GetClusterRate`; billed at max(request, measured use) over `opencost.MonthHours`. Zero or negative costs set no rate.
+- Use comes only from pods the app owns (the live Application's workloads and its destination namespace if named; the record's only when the Application isn't listed). Namespace and resources never come from the caller; 503 when Applications can't be listed, outside a cluster too. Workloads without a namespace take the app's before duplicates are checked.
+- Autoscaled workloads and DaemonSets run the pods measured over the period their runs cover (a rollout replaces pods); Jobs and CronJobs those measured over the day.
+- Another cluster → `notEstimated`; a namespace-scope record gives no `currentMonthly`.
 
-**Prometheus metrics** ([docs/metrics.md](docs/metrics.md)). Each API replica serves its own health on `METRICS_PORT` (9102), never on the API port, which trusts proxy headers; the NetworkPolicy admits only `metrics.allowedFrom` there.
-- Application cost comes from one exporter Deployment (`MODE=exporter`, 1 replica, `Recreate`), never from API replicas, whose identical series would multiply sums.
-- Its gauges are measured cost per hour over the last hour (`PodAllocations.HourlyCostOf`), partitioned by `resource` with no total. Never export projections (monthly), derived values (change since sync, anomaly) or old values: those are PromQL and the rules in `helm/files/prometheus-rules.yaml`, tested with promtool (`test/prometheus/`).
-- `namespace` / `name` are the Application's, as in `argocd_app_info`; the exporter is scraped with `honorLabels`. Unmeasured apps are absent, counted by `exporter_refresh_errors_total`.
-- Storage calls are timed by wrapping `CostStorage` in `storage.Instrumented`; a missing record is `storage.ErrNotFound`, not an error.
+**Prometheus metrics** ([Metrics](docs/metrics.md)). Each API replica serves its own health on `METRICS_PORT` (9102), never the API port (which trusts proxy headers); the NetworkPolicy admits only `metrics.allowedFrom`.
+- App cost comes only from the exporter Deployment (`MODE=exporter`, 1 replica, `Recreate`); API replicas' identical series would multiply sums.
+- Gauges are measured cost per hour over the last hour (`PodAllocations.HourlyCostOf`), partitioned by `resource`, no total. Never export projections, derived values (change since sync, anomaly) or old values: those are PromQL and rules in `helm/files/prometheus-rules.yaml`, tested with promtool (`test/prometheus/`).
+- `namespace` / `name` are the Application's (as `argocd_app_info`); scraped with `honorLabels`. Unmeasured apps are absent, counted by `exporter_refresh_errors_total`.
+- Storage calls are timed via `storage.Instrumented`; a missing record is `storage.ErrNotFound`, not an error.
 
 ## Authorization
 
-See `pkg/server/auth.go`. Argo CD's proxy checks `Argocd-Application-Name` against the viewer's RBAC but not the request path, so the service enforces the rest:
+`pkg/server/auth.go`. Argo CD's proxy checks `Argocd-Application-Name` against RBAC but not the path, so the service enforces the rest:
 
-- `/{appName}/...` routes require the header's app to equal `{appName}`. Mount them with `appScoped(...)` and look data up by the `models.AppRef` from the request context, never by `chi.URLParam(r, "appName")`.
-- Cluster-wide routes require the header to name the gate Application: `CLUSTER_SCOPE_APP` when set (`off` disables them), else the one `pkg/clusterscope` resolves (the Application whose tracking annotation is on the service's own Deployment, verified against its status, then the chart's labelled access Application). Read it through `s.clusterScopeApp(ctx)`; it can change at runtime.
-- The access Application deploys nothing and is never measured (`models.ClusterAccessLabel`). Its empty chart is served unauthenticated at `/charts/`; keep that chart free of templates.
+- `/{appName}/...` routes require the header's app to equal `{appName}`: mount with `appScoped(...)`, look up by the context's `models.AppRef`, never `chi.URLParam(r, "appName")`.
+- Cluster-wide routes require the header to name the gate Application: `CLUSTER_SCOPE_APP` (`off` disables them), else the one `pkg/clusterscope` resolves (the tracking annotation on the service's own Deployment, verified against its status, then the chart's labelled access Application). Read it via `s.clusterScopeApp(ctx)`; it changes at runtime.
+- The access Application deploys nothing and is never measured (`models.ClusterAccessLabel`). Its empty chart is served unauthenticated at `/charts/`; keep it free of templates.
 - `/on-sync` is not proxied; it requires `Authorization: Bearer <WEBHOOK_SECRET>`.
-- Never trust `Argocd-Username` / `Argocd-User-Groups`: a client-supplied value passes through the proxy.
-- New routes go in the group matching their scope and must never take a namespace from the caller on an app-scoped route.
-
-In the UI, app calls send `headers(ctx)` and cluster calls send `clusterHeaders()`.
+- Never trust `Argocd-Username` / `Argocd-User-Groups` (clients can set them through the proxy).
+- New routes go in the group matching their scope; app-scoped routes never take a namespace from the caller.
 
 ## Configuration
 
-Required: `DB_PASSWORD`, `OPENCOST_BASE_URL`, `WEBHOOK_SECRET` (16+ characters). Optional: `CLUSTER_SCOPE_APP` (`<namespace>:<name>`; empty = find one, `off` = off), `CLUSTER_ACCESS_APP`, `DAILY_HISTORY_DAYS`, `BACKFILL_CONCURRENCY` (default 4, `0` = off), `PRUNE_REMOTE_COST` (default off), `VPA_ENABLED`, `METRICS_PORT` (default 9102; `0` = off in API mode; must differ from `SERVER_PORT`). `MODE=exporter` runs the exporter, which needs no `WEBHOOK_SECRET` and refreshes every `EXPORTER_INTERVAL` (default 5m, at least 1m). The full list with defaults is in [.env.example](.env.example) and [docs/configuration.md](docs/configuration.md#running-without-helm).
+Required: `DB_PASSWORD`, `OPENCOST_BASE_URL`, `WEBHOOK_SECRET` (16+ chars). Optional: `CLUSTER_SCOPE_APP` (`<namespace>:<name>`, empty = find one, `off`), `CLUSTER_ACCESS_APP`, `DAILY_HISTORY_DAYS`, `BACKFILL_CONCURRENCY` (4, `0` = off), `PRUNE_REMOTE_COST` (off), `VPA_ENABLED`, `METRICS_PORT` (9102, `0` = off in API mode, must differ from `SERVER_PORT`). `MODE=exporter` needs no `WEBHOOK_SECRET` and refreshes every `EXPORTER_INTERVAL` (5m, min 1m). Full list: [.env.example](.env.example), [Configuration](docs/configuration.md#running-without-helm).
 
 ## Go conventions
 
-The Go conventions are in the development guide, with the commands and local setup. It is imported here:
+golangci-lint v2 (`.golangci.yaml`), formatting with `gofumpt` + `goimports` (`golangci-lint fmt`).
+- Use `github.com/golang-jwt/jwt/v5`, `dario.cat/mergo`, stdlib `errors`; jwt v4, `github.com/imdario/mergo` and `github.com/pkg/errors` are rejected.
+- Import aliases per `importas`: `appsv1`, `corev1`, `rbacv1`, `apierrors`, `metav1`, `stderrors` (stdlib errors).
+- `unparam` skips `_test.go`.
 
-@docs/development.md
+Read [Writing tests](CONTRIBUTING.md#writing-tests) before writing a Go or UI test (jsdom limits, fake timers, stubbing widths).
 
 ## UI plugin
 
-The plugin's commands, how Argo CD loads it and its conventions (design system, Argo CD's CSS, layout, accessibility, interaction) are in the plugin's README. It is imported here:
+Two extensions (`src/index.tsx`): the app tab `CostPanel` and the system page `NamespaceDashboard` at `/cost-intelligence`; the latter registers inside `setTimeout(0)` on purpose. Full conventions: [ui/README.md](ui/README.md#conventions).
 
-@ui/README.md
+- **React is not bundled**: it's Argo CD's (16.14 on 3.4, 19 on 3.5 and 3.6). Only React 16.14 APIs (no `useSyncExternalStore`, `useId`, `useTransition`, `react-dom/client`); keep `"jsx": "react"`.
+- **API**: calls go through Argo CD's proxy (`DEFAULT_BASE_URL` in `src/utils/api.ts`). A new endpoint goes in `api.ts` with its route in `pkg/server/api.go`; app calls send `headers(ctx)` (`Argocd-Application-Name` / `Argocd-Project-Name`), cluster calls `clusterHeaders()` (the app named by `/config`'s `clusterScopeApp`).
+- **Design system** (Octopus look, bundled Inter): colours only from `useTokens()` (`src/theme/tokens.ts`), never hardcoded; `cardStyle(t)`, `series`. Reuse shared components first (`PluginFrame`, `CardHeader`/`IconTile`, `TabBar`, `StatStrip`, `Notice`/`ErrorNotice`/`Callout`, `ReloadButton`, `MeasuredLabel`, `Share`, `AdviceCard`, `Chip`, `levelIcon`/`LEVEL_LABELS`, `icons.tsx`); keep `BrandMark`'s path. Money and percent via `src/utils/format.ts` (`formatMoney`, `formatPercent`), never `toFixed`. Same concept, same words and icon everywhere; columns beside a total add up to it.
+- **CSS**: every root view renders in `PluginFrame`. Never set `outline: 'none'`; focus and hover styles live in `src/theme/globalStyles.ts`, every rule scoped to `.cost-intel` (tested).
+- **Layout** adapts to the plugin's own width (`useContainerWidth`, `src/utils/layout.ts`), not the window's. Tables scroll in their own wrapper; nothing overflows horizontally; unmeasured views (and jsdom) get the ordinary layout.
+- **Accessibility**: clickables are `<button>`/`<a>`, never `<span onClick>`; toggles `aria-pressed`, disclosures `aria-expanded` + `aria-controls`. Tables are CSS grids with `role="table"`/`row`/`columnheader`/`cell` in an `overflowX: 'auto'` wrapper. Inputs have `<label htmlFor>`; result changes go to a hidden `role="status"`. Charts: keyboard-readable, y-axis from zero, resize with the container, table view.
+- **Interaction**: no filter submit buttons (text debounced 400ms, Enter at once; chips, selects, tabs immediate). View state in the URL via `src/hooks/useUrlState.ts` (`costTab`, `costNs`, `costLabel`, `costScope`, `costRange`, `costFrom`, `costTo`): `push` to navigate, `replace` to refine; Idle spend and Chargeback share `costScope`; never touch Argo CD's own parameters. Refresh every 30s without a spinner, keeping the last good data on failure. Theme comes from Argo CD's `view_preferences` via the shared poller in `src/hooks/useTheme.ts`; no per-component timers.
 
-Read [Writing tests](CONTRIBUTING.md#writing-tests) in CONTRIBUTING before writing a Go or UI test (jsdom limits, fake timers, stubbing widths).
+## Docs
+
+New pages need a `nav` entry in `mkdocs.yml`. Link pages by title, not file name. Screenshots: Argo CD dark theme, mock OpenCost, WebP in `docs/images/`. More in [Development](docs/development.md#documentation-site).
