@@ -71,7 +71,7 @@ Without `--expires-in`, the token never expires. Store the token as a repository
 
 ### A project role
 
-A token of an Argo CD project role works too, with one more rule. A project role can hold `applications, get` for its own project, but Argo CD does not accept `extensions` rules in a project role's policies. Add the extension rule for the role to `argocd-rbac-cm` instead, in a policy key of your own:
+A token of an Argo CD project role works too, with one more line. A project role can hold `applications, get` for its own project, but its own policies accept only rules on the project's Applications and other project resources. Add the extension rule for the role to `argocd-rbac-cm` instead, in a policy key of your own:
 
 ```text
 p, proj:<project>:<role>, extensions, invoke, cost-intel, allow
