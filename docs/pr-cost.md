@@ -13,7 +13,7 @@ On every push to a pull request, the Action:
 3. sends the workloads of both renders to the Cost Intelligence service, through Argo CD's extension proxy, which prices the difference in CPU and memory requests and replicas;
 4. posts one comment on the pull request with the result, or updates the comment it posted before.
 
-The comment shows, for each Application, its monthly cost now, its cost after the pull request, the change, and how it compares with the Application's [monthly budget](#budgets). A folded section lists the change per workload. A run for a commit that is no longer the pull request's head posts nothing, so an older run cannot replace the estimate of a newer commit.
+The comment shows, for each Application with a changed workload, its monthly cost now, its cost after the pull request, the change, and how it compares with the Application's [monthly budget](#budgets). A folded section lists the change per workload. A run whose commit is no longer the pull request's head posts nothing. The head is checked just before the comment is posted, so a push in between can still let an older run replace a newer estimate; the [concurrency group](#add-the-workflow) in the workflow cancels the older run.
 
 What it never does:
 
@@ -142,7 +142,7 @@ Use the `pull_request` event. Any event without a pull request fails the step. U
 | `apps-estimated` | Number of Applications with an estimate, in full or in part. |
 | `comment-id` | ID of the comment posted or updated, or `0` when none was. |
 
-A pull request that touches none of the paths in `apps` gets no comment and ends with `estimate-status` `complete`, `monthly-change` `0.00` and `comment-id` `0`. If an earlier push to it had touched them, the comment it got is updated to show no change, and `comment-id` is that comment's ID.
+A pull request that touches none of the paths in `apps` gets no comment and ends with `estimate-status` `complete`, `monthly-change` `0.00` and `comment-id` `0`. If an earlier push to it had touched them, the comment it got is updated to show no change, and `comment-id` is that comment's ID, or `0` if a newer commit was pushed in the meantime.
 
 For example, to require a review label on a pull request that adds more than $100 a month:
 
@@ -166,14 +166,14 @@ An Application is estimated when at least one changed file matches one of its pa
 
 ## Pull requests that are skipped
 
-GitHub gives no repository secrets to a pull request opened from a fork or to a run Dependabot triggers, so the Action has no Argo CD token there. It checks for both before it reads its inputs, posts nothing, and ends with `estimate-status` `skipped` and an empty `monthly-change`. The step succeeds.
+GitHub gives no repository secrets to a pull request opened from a fork or to a run Dependabot triggers, so the Action has no Argo CD token there. It skips both, and any pull request Dependabot opened, before it reads its inputs, posts nothing, and ends with `estimate-status` `skipped` and an empty `monthly-change`. The step succeeds.
 
 ## Applications that are not estimated
 
 An Application that cannot be estimated is listed under "Not estimated" in the comment with a short reason, and the rest of the pull request is still estimated. The estimate is then `partial`, or `none` if no Application was estimated. An Application is not estimated when:
 
 - it deploys to another cluster than the one Cost Intelligence runs in, which the service does not measure ([Limits and requirements](limits-and-requirements.md#only-this-cluster-is-measured));
-- it has more than one source;
+- it uses `spec.sources`, even with a single source;
 - it has an Argo Rollout that uses `spec.workloadRef`;
 - Argo CD cannot read it or render its manifests, its manifests cannot be parsed, or the service cannot price the change.
 
@@ -181,7 +181,7 @@ For the last group, the comment gives only the kind of failure; the full error i
 
 ## What a partial estimate leaves out
 
-The Action prices CPU and memory requests and replicas of Deployments, StatefulSets, DaemonSets, ReplicaSets, Argo Rollouts, Jobs and CronJobs. Workloads a HorizontalPodAutoscaler or a KEDA ScaledObject scales are priced at the pods measured, not at the replicas in the manifest. Some changes are not priced, and the comment marks the estimate as partial when a pull request makes them:
+The Action prices CPU and memory requests and replicas of Deployments, StatefulSets, DaemonSets, ReplicaSets, Argo Rollouts, Jobs and CronJobs. Workloads a HorizontalPodAutoscaler or a KEDA ScaledObject scales are priced at the pods measured, not at the replicas in the manifest. Some changes are not priced. When a pull request makes one of them, `estimate-status` is `partial` if something else in it was priced, and `none`, with an empty `monthly-change`, if nothing was:
 
 - **GPUs and other extended resources.** Requests for resources such as `nvidia.com/gpu` are not priced. A pull request that changes them gets a note naming the resource.
 - **Pod-level resources.** A workload that sets resources for the whole pod, rather than per container, is listed as not priced.
@@ -194,7 +194,7 @@ In each case, `monthly-change` covers only the workloads that were priced.
 
 Set a monthly budget on an Application with the `cost-intelligence.octopus.com/monthly-budget` annotation, a plain number of dollars such as `500` or `499.99`. It is the same budget the Cost Intelligence tab shows.
 
-The comment compares the Application's cost after the pull request with the budget, and adds an alert above 75% and 90% of it, and once the cost is over. As on the tab, the cost includes the Application's [cloud service estimate](installation.md#optional-cloud-service-costs) when it has one. The budget is checked only when the whole change was priced and the Application has a measured cost to start from; otherwise its budget column is empty.
+The comment compares the Application's cost after the pull request with the budget, and adds an alert above 75% and 90% of it, and once the cost is over. As on the tab, the cost includes the Application's [cloud service estimate](installation.md#optional-cloud-service-costs) when it has one. The budget is checked only when the whole change was priced, the Application has a measured cost of its own to start from (not one for its whole namespace), and the service could read its cloud service estimate; otherwise its budget column is empty.
 
 ## Public repositories
 
