@@ -110,6 +110,8 @@ func RenderComment(in CommentInput) string {
 			fmt.Fprintf(&b, "Could not price the changed workloads across %d %s.\n\n", len(priced), noun)
 		case !allWorkloadsComplete:
 			fmt.Fprintf(&b, "**%s a month** (partial — some workloads could not be priced) across %d %s.\n\n", formatSignedMoney(total), len(priced), noun)
+		case len(in.Skipped) > 0:
+			fmt.Fprintf(&b, "**%s a month** (partial — some applications could not be estimated) across %d %s.\n\n", formatSignedMoney(total), len(priced), noun)
 		case unpricedChange:
 			fmt.Fprintf(&b, "**%s a month** (partial — resources such as GPUs are not priced) across %d %s.\n\n", formatSignedMoney(total), len(priced), noun)
 		default:

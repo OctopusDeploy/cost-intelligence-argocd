@@ -57,7 +57,8 @@ func TestRenderComment_LayoutA_FullAndChangeOnly(t *testing.T) {
 
 	full := RenderComment(in)
 	assert.Contains(t, full, CommentMarker)
-	assert.Contains(t, full, "**+$83.90 a month** across 2 applications.")
+	// eu:web's change is unknown, so the total leaves it out.
+	assert.Contains(t, full, "**+$83.90 a month** (partial — some applications could not be estimated) across 2 applications.")
 	assert.Contains(t, full, "| Application | Now | After this PR | Change | Budget |")
 	assert.Contains(t, full, "| `shop:checkout` | $412.30 | $510.80 | **+$98.50** | Over budget (114% of $450.00) |")
 	assert.Contains(t, full, "| `shop:cart` | $96.20 | $81.60 | **−$14.60** | — |")
