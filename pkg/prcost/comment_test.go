@@ -385,7 +385,7 @@ func TestRenderComment_UnpricedNotesOfManyAppsStayWithinGitHubLimit(t *testing.T
 	for i := range apps {
 		apps[i] = AppEstimate{
 			App:             models.AppRef{Namespace: "shop", Name: fmt.Sprintf("%s-%03d", strings.Repeat("a", 200), i)},
-			UnpricedChanges: []string{fmt.Sprintf("%s.example.com/gpu", strings.Repeat("d", 240))},
+			UnpricedChanges: []string{strings.Repeat("d", 240) + ".example.com/gpu"},
 		}
 	}
 	body := RenderComment(CommentInput{BaseSHA: "1111111", HeadSHA: "2222222", Figures: FiguresFull, Apps: apps})
