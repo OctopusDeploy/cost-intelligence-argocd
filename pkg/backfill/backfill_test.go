@@ -336,7 +336,7 @@ func TestRun_PruningKeepsACostMeasuredInTheClusterTheApplicationIsNamedAfter(t *
 	elsewhere := &models.CostActual{ID: "elsewhere", ApplicationNamespace: "argocd", ApplicationName: "moved-web", Cluster: "eks-old"}
 	store := newFakeStore(quiet, polluted, elsewhere)
 
-	result := runPruning(t, &fakeOpenCost{}, store, 1,
+	result := runPruning(t, &fakeOpenCost{}, store,
 		app("prod-web", exporter.Destination{Name: "eks-prod", Namespace: "shop"}),
 		app("far-web", exporter.Destination{Name: "eks-far", Namespace: "shop"}),
 		app("moved-web", exporter.Destination{Name: "eks-new", Namespace: "shop"}))
