@@ -127,6 +127,8 @@ type GitHubClient struct {
 	token         string
 	commentAuthor string
 	httpClient    *http.Client
+	// Logf, when set, receives failures to remove duplicate comments, which never fail a run.
+	Logf func(format string, args ...any)
 }
 
 // NewGitHubClient constructs a GitHubClient targeting apiURL (defaults to https://api.github.com).
@@ -250,59 +252,72 @@ func (c *GitHubClient) managedComments(ctx context.Context, repo string, prNumbe
 	return ids, nil
 }
 
-// UpsertComment updates the existing Cost Intelligence PR comment if one exists, or posts a new one.
+// UpsertComment updates the oldest Cost Intelligence PR comment if one exists, or posts a new one.
+// It then removes any other managed comment: two runs for one pull request can both find none and
+// both post one. Each run keeps the oldest, so both end on the same comment, and a duplicate left by
+// runs that missed each other is removed by the next run. Removal is best effort: once the comment is
+// written, a failure to remove a duplicate is logged and does not fail the run.
 func (c *GitHubClient) UpsertComment(ctx context.Context, repo string, prNumber int, body string) (int64, error) {
-	existingID, found, err := c.FindComment(ctx, repo, prNumber)
+	ids, err := c.managedComments(ctx, repo, prNumber)
 	if err != nil {
 		return 0, err
 	}
 	payload := struct {
 		Body string `json:"body"`
 	}{Body: body}
-	var resp struct {
-		ID int64 `json:"id"`
-	}
-	if found {
-		endpoint := fmt.Sprintf("%s/repos/%s/issues/comments/%d", c.apiURL, repo, existingID)
-		if err := c.doJSON(ctx, http.MethodPatch, endpoint, payload, &resp); err != nil {
+	if len(ids) > 0 {
+		if err := c.patchComment(ctx, repo, ids[0], payload); err != nil {
 			return 0, err
 		}
-		return resp.ID, nil
+		c.deleteComments(ctx, repo, ids[1:])
+		return ids[0], nil
+	}
+	var resp struct {
+		ID int64 `json:"id"`
 	}
 	endpoint := fmt.Sprintf("%s/repos/%s/issues/%d/comments", c.apiURL, repo, prNumber)
 	if err := c.doJSON(ctx, http.MethodPost, endpoint, payload, &resp); err != nil {
 		return 0, err
 	}
-	return c.removeDuplicateComments(ctx, repo, prNumber, resp.ID, payload)
-}
-
-// removeDuplicateComments handles two runs for one pull request that both found no comment and both
-// posted one. Each run keeps the oldest managed comment, writes its body there and deletes the others,
-// so both runs end on the same comment and later runs find only that one. A comment the other run
-// already deleted is not an error.
-func (c *GitHubClient) removeDuplicateComments(ctx context.Context, repo string, prNumber int, posted int64, payload any) (int64, error) {
-	ids, err := c.managedComments(ctx, repo, prNumber)
+	ids, err = c.managedComments(ctx, repo, prNumber)
 	if err != nil {
-		return 0, err
+		c.logf("Could not check pull request #%d for duplicate cost comments: %v", prNumber, err)
+		return resp.ID, nil
 	}
 	if len(ids) < 2 {
-		return posted, nil
+		return resp.ID, nil
 	}
 	keep := ids[0]
-	if keep != posted {
-		endpoint := fmt.Sprintf("%s/repos/%s/issues/comments/%d", c.apiURL, repo, keep)
-		if err := c.doJSON(ctx, http.MethodPatch, endpoint, payload, nil); err != nil {
-			return 0, err
+	if keep != resp.ID {
+		if err := c.patchComment(ctx, repo, keep, payload); err != nil {
+			c.logf("Could not update the oldest cost comment %d: %v", keep, err)
+			return resp.ID, nil
 		}
 	}
-	for _, id := range ids[1:] {
-		endpoint := fmt.Sprintf("%s/repos/%s/issues/comments/%d", c.apiURL, repo, id)
-		status, err := c.doJSONWithStatus(ctx, http.MethodDelete, endpoint, nil, nil)
-		if err != nil && status != http.StatusNotFound {
-			return 0, err
-		}
-	}
+	c.deleteComments(ctx, repo, ids[1:])
 	return keep, nil
+}
+
+func (c *GitHubClient) patchComment(ctx context.Context, repo string, id int64, payload any) error {
+	endpoint := fmt.Sprintf("%s/repos/%s/issues/comments/%d", c.apiURL, repo, id)
+	return c.doJSON(ctx, http.MethodPatch, endpoint, payload, nil)
+}
+
+// deleteComments removes duplicate managed comments. One another run already deleted is not an error;
+// any other failure is logged.
+func (c *GitHubClient) deleteComments(ctx context.Context, repo string, ids []int64) {
+	for _, id := range ids {
+		endpoint := fmt.Sprintf("%s/repos/%s/issues/comments/%d", c.apiURL, repo, id)
+		if status, err := c.doJSONWithStatus(ctx, http.MethodDelete, endpoint, nil, nil); err != nil && status != http.StatusNotFound {
+			c.logf("Could not delete duplicate cost comment %d: %v", id, err)
+		}
+	}
+}
+
+func (c *GitHubClient) logf(format string, args ...any) {
+	if c.Logf != nil {
+		c.Logf(format, args...)
+	}
 }
 
 func (c *GitHubClient) doJSON(ctx context.Context, method, endpoint string, body, dst any) error {

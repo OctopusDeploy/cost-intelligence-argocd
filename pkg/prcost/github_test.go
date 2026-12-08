@@ -250,3 +250,100 @@ func TestGitHubClient_UpsertCommentToleratesADuplicateAlreadyRemoved(t *testing.
 	require.NoError(t, err)
 	assert.Equal(t, int64(100), id)
 }
+
+// A duplicate that an earlier pair of runs left behind (each saw only its own comment) is removed
+// by the next run, which updates the oldest comment.
+func TestGitHubClient_UpsertCommentRemovesAnExistingDuplicate(t *testing.T) {
+	t.Parallel()
+
+	bot := map[string]string{"login": "github-actions[bot]"}
+	var patched, deleted []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/user":
+			w.WriteHeader(http.StatusForbidden)
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/gitops/issues/42/comments":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": 100, "body": CommentMarker, "user": bot},
+				{"id": 150, "body": "quoting " + CommentMarker, "user": map[string]string{"login": "alice"}},
+				{"id": 101, "body": CommentMarker, "user": bot},
+			})
+		case r.Method == http.MethodPatch:
+			patched = append(patched, r.URL.Path)
+			_, _ = w.Write([]byte(`{"id": 100}`))
+		case r.Method == http.MethodDelete:
+			deleted = append(deleted, r.URL.Path)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	id, err := NewGitHubClient(srv.URL, "gh-token", "").UpsertComment(context.Background(), "acme/gitops", 42, CommentMarker+"\nnew")
+	require.NoError(t, err)
+	assert.Equal(t, int64(100), id)
+	assert.Equal(t, []string{"/repos/acme/gitops/issues/comments/100"}, patched)
+	assert.Equal(t, []string{"/repos/acme/gitops/issues/comments/101"}, deleted)
+}
+
+// Removing duplicates is best effort: once the comment is posted, a failure to list or delete is
+// logged and does not fail the run.
+func TestGitHubClient_UpsertCommentCleanupFailureDoesNotFailTheRun(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		listFail bool
+		delFail  bool
+		wantID   int64
+	}{
+		{name: "list after posting fails", listFail: true, wantID: 101},
+		{name: "deleting a duplicate fails", delFail: true, wantID: 101},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			bot := map[string]string{"login": "github-actions[bot]"}
+			posted := false
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/user":
+					w.WriteHeader(http.StatusForbidden)
+				case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/gitops/issues/42/comments":
+					switch {
+					case !posted:
+						_, _ = w.Write([]byte(`[]`))
+					case tc.listFail:
+						w.WriteHeader(http.StatusBadGateway)
+					default:
+						_ = json.NewEncoder(w).Encode([]map[string]any{
+							{"id": 101, "body": CommentMarker, "user": bot},
+							{"id": 102, "body": CommentMarker, "user": bot},
+						})
+					}
+				case r.Method == http.MethodPost:
+					posted = true
+					w.WriteHeader(http.StatusCreated)
+					_, _ = w.Write([]byte(`{"id": 101}`))
+				case r.Method == http.MethodDelete && tc.delFail:
+					w.WriteHeader(http.StatusInternalServerError)
+				case r.Method == http.MethodDelete:
+					w.WriteHeader(http.StatusNoContent)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+
+			cli := NewGitHubClient(srv.URL, "gh-token", "")
+			var logged []string
+			cli.Logf = func(format string, _ ...any) { logged = append(logged, format) }
+			id, err := cli.UpsertComment(context.Background(), "acme/gitops", 42, CommentMarker)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantID, id)
+			assert.NotEmpty(t, logged)
+		})
+	}
+}
