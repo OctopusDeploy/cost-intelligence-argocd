@@ -393,6 +393,51 @@ func TestRenderComment_UnpricedNotesOfManyAppsStayWithinGitHubLimit(t *testing.T
 	assert.Contains(t, body, "more resources that are not priced, omitted to stay within GitHub's comment size limit.")
 }
 
+func TestRenderComment_ManySkippedAppsStayWithinGitHubLimit(t *testing.T) {
+	t.Parallel()
+
+	// Argo CD unreachable on a large monorepo pull request: every matched app is skipped, and many
+	// also carry an unpriced-resource note.
+	apps := make([]AppEstimate, 150)
+	skipped := make([]SkippedApp, 400)
+	for i := range apps {
+		apps[i] = AppEstimate{
+			App:             models.AppRef{Namespace: "shop", Name: fmt.Sprintf("%s-%03d", strings.Repeat("a", 200), i)},
+			UnpricedChanges: []string{strings.Repeat("d", 240) + ".example.com/gpu"},
+		}
+	}
+	for i := range skipped {
+		skipped[i] = SkippedApp{
+			App:    models.AppRef{Namespace: "shop", Name: fmt.Sprintf("%s-%03d", strings.Repeat("s", 200), i)},
+			Reason: "could not be read from Argo CD (the error is in the Action log)",
+		}
+	}
+	body := RenderComment(CommentInput{BaseSHA: "1111111", HeadSHA: "2222222", Figures: FiguresFull, Apps: apps, Skipped: skipped})
+	assert.LessOrEqual(t, len(body), maxCommentChars)
+	assert.Contains(t, body, "more applications were not estimated, omitted to stay within GitHub's comment size limit.")
+	assert.Contains(t, body, "<sub>Estimated by Cost Intelligence for Argo CD")
+}
+
+func TestRenderComment_ManyPricedAppsStayWithinGitHubLimit(t *testing.T) {
+	t.Parallel()
+
+	apps := make([]AppEstimate, 600)
+	for i := range apps {
+		apps[i] = AppEstimate{
+			App:    models.AppRef{Namespace: "shop", Name: fmt.Sprintf("%s-%03d", strings.Repeat("p", 200), i)},
+			Budget: new(10.0),
+			Cost: models.ChangeCost{
+				Scope: models.ScopeApplication, CurrentMonthly: new(400.0), CloudMonthly: new(0.0), MonthlyChange: 20,
+				Workloads: []models.WorkloadChange{{Kind: "Deployment", Name: "api", Change: models.WorkloadChanged, Basis: models.BasisMeasured, MonthlyChange: new(20.0)}},
+			},
+		}
+	}
+	body := RenderComment(CommentInput{BaseSHA: "1111111", HeadSHA: "2222222", Figures: FiguresFull, Apps: apps})
+	assert.LessOrEqual(t, len(body), maxCommentChars)
+	assert.Contains(t, body, "The rest of this summary was omitted to stay within GitHub's comment size limit.")
+	assert.Contains(t, body, "<sub>Estimated by Cost Intelligence for Argo CD")
+}
+
 func TestRenderComment_BudgetIncludesTheCloudEstimate(t *testing.T) {
 	t.Parallel()
 

@@ -156,13 +156,7 @@ func RenderComment(in CommentInput) string {
 
 	var suffix strings.Builder
 	suffix.WriteString(unpricedNotes(in.Apps))
-	if len(in.Skipped) > 0 {
-		suffix.WriteString("Not estimated:\n\n")
-		for _, s := range in.Skipped {
-			fmt.Fprintf(&suffix, "- `%s` %s.\n", sanitizeInline(s.App.String()), strings.TrimSuffix(sanitizeReason(s.Reason), "."))
-		}
-		suffix.WriteString("\n")
-	}
+	suffix.WriteString(skippedList(in.Skipped))
 	fmt.Fprintf(&suffix,
 		"<sub>Estimated by Cost Intelligence for Argo CD from the manifests Argo CD renders at `%s` (base) and `%s` (this PR), "+
 			"priced at what this cluster paid per CPU and GB-hour over the last day. Billed at the larger of request and use, as OpenCost does. "+
@@ -170,11 +164,54 @@ func RenderComment(in CommentInput) string {
 		shortSHA(in.BaseSHA), shortSHA(in.HeadSHA),
 	)
 
-	if len(priced) > 0 {
-		budget := maxCommentChars - b.Len() - suffix.Len()
-		b.WriteString(renderDetails(priced, budget))
+	head := b.String()
+	// The summary table and alerts grow with the number of applications. Past what fits beside the
+	// notes and the footer, the rest of the summary is cut at a line and noted.
+	const summaryCut = "\n> [!WARNING]\n> The rest of this summary was omitted to stay within GitHub's comment size limit.\n\n"
+	if room := maxCommentChars - suffix.Len() - detailsReserve; len(head) > room {
+		cut := strings.LastIndex(head[:max(0, room-len(summaryCut))], "\n")
+		head = head[:cut+1] + summaryCut
 	}
-	b.WriteString(suffix.String())
+	out := head
+	if len(priced) > 0 {
+		if details := renderDetails(priced, maxCommentChars-len(head)-suffix.Len()); len(head)+len(details)+suffix.Len() <= maxCommentChars {
+			out += details
+		}
+	}
+	return out + suffix.String()
+}
+
+// detailsReserve keeps room for the folded details, which shrink to fit, when the summary is cut.
+const detailsReserve = 2000
+
+// maxSkippedChars bounds the list of applications that could not be estimated.
+const maxSkippedChars = 12000
+
+// skippedList lists the applications that could not be estimated. Entries past the size bound are
+// counted in a last line.
+func skippedList(skipped []SkippedApp) string {
+	if len(skipped) == 0 {
+		return ""
+	}
+	const omittedReserve = 200
+	var b strings.Builder
+	b.WriteString("Not estimated:\n\n")
+	omitted := 0
+	for i, s := range skipped {
+		line := "- `" + sanitizeInline(s.App.String()) + "` " + strings.TrimSuffix(sanitizeReason(s.Reason), ".") + ".\n"
+		if b.Len()+len(line) > maxSkippedChars-omittedReserve {
+			omitted = len(skipped) - i
+			break
+		}
+		b.WriteString(line)
+	}
+	switch {
+	case omitted == 1:
+		b.WriteString("- 1 more application was not estimated, omitted to stay within GitHub's comment size limit.\n")
+	case omitted > 1:
+		fmt.Fprintf(&b, "- %d more applications were not estimated, omitted to stay within GitHub's comment size limit.\n", omitted)
+	}
+	b.WriteString("\n")
 	return b.String()
 }
 
