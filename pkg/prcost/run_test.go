@@ -630,6 +630,7 @@ func TestRun_SetsAsideWorkloadsTheAPICannotPrice(t *testing.T) {
 			assert.Equal(t, tt.wantStatus, res.Status)
 			assert.Contains(t, gh.upsertedBody, tt.wantRow)
 			if tt.cost != nil {
+				require.Len(t, req.Head, 1, "the priced workload is still sent")
 				assert.Contains(t, gh.upsertedBody, "| `shop:checkout` | $100.00 | — |", "a partial change projects no total after the PR")
 			}
 			assert.NotContains(t, gh.upsertedBody, "No change to CPU or memory requests or replicas.")
