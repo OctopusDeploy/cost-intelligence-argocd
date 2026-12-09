@@ -33,6 +33,12 @@ func TestArgoCDClient(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"manifests": ["{\"kind\":\"Deployment\",\"metadata\":{\"name\":\"api\"}}"]}`))
 		case "/extensions/cost-intel/api/cost-analysis/checkout/change-cost":
+			// Argo CD's extension proxy reads the token from the argocd.token cookie only.
+			if c, err := r.Cookie("argocd.token"); err != nil || c.Value != "secret-token" {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"message": "Auth cookie not found"}`))
+				return
+			}
 			seenAppHeader = r.Header.Get("Argocd-Application-Name")
 			seenProjectHeader = r.Header.Get("Argocd-Project-Name")
 			var req models.ChangeRequest
