@@ -103,9 +103,25 @@ func (s *CostAPIServer) handlePostChangeCost(w http.ResponseWriter, r *http.Requ
 		out.Scope = view.Scope
 		if view.Scope == models.ScopeApplication {
 			out.CurrentMonthly = &view.TotalMonthlyCost
+			out.CloudMonthly = s.cloudMonthly(r.Context(), app)
 		}
 	}
 	render.JSON(w, r, out)
+}
+
+// cloudMonthly is the application's stored cloud estimate a month, 0 when it has none and nil when it
+// can't be read, which leaves a budget unchecked rather than checked against too low a total.
+func (s *CostAPIServer) cloudMonthly(ctx context.Context, app models.AppRef) *float64 {
+	est, err := s.costStorage.GetCloudEstimate(ctx, app)
+	if err != nil {
+		s.logger.Printf("Warning: reading the cloud estimate of %s: %v\n", app, err)
+		return nil
+	}
+	total := 0.0
+	if est != nil {
+		total = est.TotalMonthlyCost
+	}
+	return &total
 }
 
 // changeTarget is the namespace a change is priced in and the resources that show which of its pods

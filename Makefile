@@ -326,7 +326,7 @@ lint-manifests:
 
 lint-dockerfile:
 	@echo "Linting the Dockerfiles..."
-	$(DOCKER_RUN) $(HADOLINT_IMAGE) hadolint Dockerfile ui/Dockerfile
+	$(DOCKER_RUN) $(HADOLINT_IMAGE) hadolint Dockerfile ui/Dockerfile Dockerfile.pr-cost
 
 lint-shell:
 	@echo "Linting the shell scripts..."

@@ -1,0 +1,116 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/OctopusDeploy/cost-intelligence-argocd/pkg/prcost"
+)
+
+func TestEnvInput(t *testing.T) {
+	t.Setenv("INPUT_ARGOCD-URL", "https://argocd.example.com")
+	assert.Equal(t, "https://argocd.example.com", envInput("argocd-url"))
+
+	t.Setenv("INPUT_GITHUB_TOKEN", "tok-underscore")
+	assert.Equal(t, "tok-underscore", envInput("github-token"))
+}
+
+func TestParseFiguresMode(t *testing.T) {
+	t.Parallel()
+
+	m, err := parseFiguresMode("")
+	require.NoError(t, err)
+	assert.Equal(t, prcost.FiguresFull, m)
+
+	m, err = parseFiguresMode("change-only")
+	require.NoError(t, err)
+	assert.Equal(t, prcost.FiguresChangeOnly, m)
+
+	_, err = parseFiguresMode("invalid")
+	require.Error(t, err)
+}
+
+func TestWriteOutputs(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		res  prcost.Result
+		want string
+	}{
+		{
+			name: "complete",
+			res:  prcost.Result{Status: prcost.StatusComplete, MonthlyChange: 83.9, AppsEstimated: 2, CommentID: 1234},
+			want: "monthly-change=83.90\nestimate-status=complete\napps-estimated=2\ncomment-id=1234\n",
+		},
+		{
+			name: "partial",
+			res:  prcost.Result{Status: prcost.StatusPartial, MonthlyChange: 83.9, AppsEstimated: 1, CommentID: 1234},
+			want: "monthly-change=83.90\nestimate-status=partial\napps-estimated=1\ncomment-id=1234\n",
+		},
+		{
+			name: "nothing priced leaves monthly-change empty",
+			res:  prcost.Result{Status: prcost.StatusNone, CommentID: 1234},
+			want: "monthly-change=\nestimate-status=none\napps-estimated=0\ncomment-id=1234\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			outPath := filepath.Join(t.TempDir(), "outputs")
+			require.NoError(t, writeOutputs(outPath, tt.res))
+			raw, err := os.ReadFile(outPath)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, string(raw))
+		})
+	}
+}
+
+// TestExecute_SkipsBeforeRequiringSecrets: GitHub withholds repository secrets from pull requests
+// opened from forks and by Dependabot, so both are skipped before any input is validated.
+func TestExecute_SkipsBeforeRequiringSecrets(t *testing.T) {
+	tests := map[string]struct {
+		headRepo, author, sender string
+	}{
+		"fork":                 {headRepo: "fork/gitops", author: "contributor", sender: "contributor"},
+		"Dependabot as author": {headRepo: "acme/gitops", author: "dependabot[bot]", sender: "dependabot[bot]"},
+		"Dependabot as actor":  {headRepo: "acme/gitops", author: "octocat", sender: "dependabot[bot]"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			eventPath := filepath.Join(dir, "event.json")
+			require.NoError(t, os.WriteFile(eventPath, []byte(`{
+				"repository": {"full_name": "acme/gitops"},
+				"sender": {"login": "`+tc.sender+`"},
+				"pull_request": {
+					"number": 55,
+					"user": {"login": "`+tc.author+`"},
+					"base": {"sha": "aaaaaaa", "repo": {"full_name": "acme/gitops"}},
+					"head": {"sha": "bbbbbbb", "repo": {"full_name": "`+tc.headRepo+`"}}
+				}
+			}`), 0o600))
+			outPath := filepath.Join(dir, "output")
+
+			t.Setenv("GITHUB_EVENT_PATH", eventPath)
+			t.Setenv("GITHUB_OUTPUT", outPath)
+			t.Setenv("INPUT_ARGOCD-URL", "")
+			t.Setenv("INPUT_ARGOCD_URL", "")
+			t.Setenv("INPUT_ARGOCD-TOKEN", "")
+			t.Setenv("INPUT_ARGOCD_TOKEN", "")
+			t.Setenv("INPUT_GITHUB-TOKEN", "")
+			t.Setenv("INPUT_GITHUB_TOKEN", "")
+			t.Setenv("GITHUB_TOKEN", "")
+
+			require.NoError(t, execute(context.Background()))
+			raw, err := os.ReadFile(outPath)
+			require.NoError(t, err)
+			assert.Equal(t, "monthly-change=\nestimate-status=skipped\napps-estimated=0\ncomment-id=0\n", string(raw))
+		})
+	}
+}

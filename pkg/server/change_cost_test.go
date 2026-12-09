@@ -409,3 +409,65 @@ func TestHandlePostChangeCost_LeavesTheStoredEstimate(t *testing.T) {
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	assert.Zero(t, writes)
 }
+
+func TestHandlePostChangeCost_SendsTheApplicationsCloudEstimate(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		cloud *models.CloudServiceEstimate
+		err   error
+		want  *float64
+	}{
+		{"an estimate", &models.CloudServiceEstimate{TotalMonthlyCost: 40.5}, nil, new(40.5)},
+		{"none stored", nil, nil, new(0.0)},
+		{"unreadable", nil, errors.New("db down"), nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var asked models.AppRef
+			store := &mockStorage{
+				getLatestActualFn: func(context.Context, models.AppRef) (*models.CostActual, error) {
+					return redisRecord("r1", 9.55, 0.63, true), nil
+				},
+				getCloudEstimateFn: func(_ context.Context, app models.AppRef) (*models.CloudServiceEstimate, error) {
+					asked = app
+					return tt.cloud, tt.err
+				},
+			}
+			srv := newScopedTestServer(t, store, (&changeCostOpenCost{}).serve, listedRedis)
+
+			got, code, body := postChange(t, srv, redisScaledUp)
+
+			require.Equal(t, http.StatusOK, code, body)
+			assert.Equal(t, models.AppRef{Namespace: "argocd", Name: "redis"}, asked)
+			if tt.want == nil {
+				assert.Nil(t, got.CloudMonthly, "an unreadable estimate is unknown, not zero")
+				return
+			}
+			require.NotNil(t, got.CloudMonthly)
+			assert.InDelta(t, *tt.want, *got.CloudMonthly, 1e-9)
+		})
+	}
+}
+
+func TestHandlePostChangeCost_NoCloudEstimateWithoutAnApplicationBaseline(t *testing.T) {
+	t.Parallel()
+
+	store := &mockStorage{
+		getLatestActualFn: func(context.Context, models.AppRef) (*models.CostActual, error) {
+			return redisRecord("r1", 9.55, 0, false), nil
+		},
+		getCloudEstimateFn: func(context.Context, models.AppRef) (*models.CloudServiceEstimate, error) {
+			return &models.CloudServiceEstimate{TotalMonthlyCost: 40.5}, nil
+		},
+	}
+	srv := newScopedTestServer(t, store, (&changeCostOpenCost{}).serve, listedRedis)
+
+	got, code, body := postChange(t, srv, redisScaledUp)
+
+	require.Equal(t, http.StatusOK, code, body)
+	assert.Nil(t, got.CloudMonthly, "no budget can be checked without the application's own cost")
+}
