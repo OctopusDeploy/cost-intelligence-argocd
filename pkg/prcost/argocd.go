@@ -111,6 +111,9 @@ func (c *ArgoCDClient) GetManifests(ctx context.Context, app models.AppRef, revi
 func (c *ArgoCDClient) EstimateChange(ctx context.Context, app models.AppRef, project string, req models.ChangeRequest) (models.ChangeCost, error) {
 	endpoint := fmt.Sprintf("%s%s/api/cost-analysis/%s/change-cost", c.baseURL, c.extensionPath, url.PathEscape(app.Name))
 	headers := map[string]string{
+		// Argo CD authenticates extension requests from the argocd.token cookie and ignores the
+		// Authorization header, which only its own API accepts.
+		"Cookie":                  "argocd.token=" + c.token,
 		"Argocd-Application-Name": app.String(),
 		"Argocd-Project-Name":     cmp.Or(project, "default"),
 	}
