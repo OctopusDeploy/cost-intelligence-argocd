@@ -106,11 +106,12 @@ func TestPeerWorkloads(t *testing.T) {
 	routes := shopApplication("routes", workload("HTTPRoute", "web", "shop"), workload("Deployment", "other", "elsewhere"))
 	remote := shopApplication("remote", workload("Deployment", "far", "shop"))
 	remote.Destination = Destination{Server: "https://elsewhere.example.com", Namespace: "shop"}
-	apps := []Application{web, routes, remote, shopApplication("config")}
+	claims := shopApplication("claims", workload("PersistentVolumeClaim", "web", "shop"))
+	apps := []Application{web, routes, remote, shopApplication("config"), claims}
 
-	assert.Equal(t, models.ManagedResources{workload("HTTPRoute", "web", "shop")}, PeerWorkloads(apps, "shop", web.Ref),
-		"the others' resources in the namespace: not its own, not another cluster's, not another namespace's")
-	assert.Equal(t, models.ManagedResources{workload("Deployment", "web", "shop")}, PeerWorkloads(apps, "shop", routes.Ref),
+	assert.Equal(t, models.ManagedResources{workload("HTTPRoute", "web", "shop")}, PeerWorkloads(apps, LocalOnly{}, "", "shop", web.Ref),
+		"the others' resources in the namespace: not its own, not another cluster's, not another namespace's, no claims")
+	assert.Equal(t, models.ManagedResources{workload("Deployment", "web", "shop")}, PeerWorkloads(apps, LocalOnly{}, "", "shop", routes.Ref),
 		"an application without workloads adds none")
-	assert.Equal(t, models.ManagedResources{}, PeerWorkloads([]Application{web}, "shop", web.Ref), "never nil")
+	assert.Equal(t, models.ManagedResources{}, PeerWorkloads([]Application{web}, LocalOnly{}, "", "shop", web.Ref), "never nil")
 }
