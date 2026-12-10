@@ -359,6 +359,10 @@ export class ApplicationListError extends Error {}
 
 const APPLICATION_LIST_FAILED = 'failed to list Argo CD applications';
 
+// How long the cluster parts of /config are kept. The service reads the cost backend's cluster names in
+// the background, so an answer given just after it started can miss clusters it finds a minute later.
+const CONFIG_TTL_MS = 60_000;
+
 class CostIntelligenceAPI {
   private baseUrl: string;
   // undefined = not fetched yet; null = fetched but no apps found
@@ -386,6 +390,7 @@ class CostIntelligenceAPI {
   // The cluster the cluster-wide pages show, empty for the one the service runs in.
   private selectedCluster = '';
   private clustersRequest: Promise<ClusterChoice[]> | null = null;
+  private clustersRequestAt = 0;
 
   // setCluster picks the cluster the cluster-wide calls read: one of getClusters, or empty for this one.
   setCluster(id: string): void {
@@ -409,7 +414,8 @@ class CostIntelligenceAPI {
   // getClusters lists the clusters the cluster-wide pages can show, this one first. Empty when there is
   // nothing to choose: the cost backend measures only this cluster, or a failure answers none.
   async getClusters(): Promise<ClusterChoice[]> {
-    if (!this.clustersRequest) {
+    if (!this.clustersRequest || Date.now() - this.clustersRequestAt > CONFIG_TTL_MS) {
+      this.clustersRequestAt = Date.now();
       this.clustersRequest = (async () => {
         const response = await fetch(`${this.baseUrl}/api/cost-analysis/config`, { headers: await this.anyAppHeaders() });
         if (!response.ok) return [];
@@ -424,6 +430,7 @@ class CostIntelligenceAPI {
   }
 
   private clusterConfigRequest: Promise<ClusterConfig> | null = null;
+  private clusterConfigRequestAt = 0;
 
   private async anyAppHeaders(): Promise<HeadersInit> {
     if (this.cachedProxyAppRef === undefined) {
@@ -583,10 +590,11 @@ class CostIntelligenceAPI {
     return (await this.clusterConfig()).knownClusters ?? [];
   }
 
-  // clusterConfig reads the cluster part of /config once. A failure answers nothing, as before the
+  // clusterConfig reads the cluster part of /config, again once CONFIG_TTL_MS has passed. A failure answers nothing, as before the
   // feature: the application then shows as deploying elsewhere.
   private clusterConfig(): Promise<ClusterConfig> {
-    if (!this.clusterConfigRequest) {
+    if (!this.clusterConfigRequest || Date.now() - this.clusterConfigRequestAt > CONFIG_TTL_MS) {
+      this.clusterConfigRequestAt = Date.now();
       this.clusterConfigRequest = (async () => {
         const response = await fetch(`${this.baseUrl}/api/cost-analysis/config`, { headers: await this.anyAppHeaders() });
         if (!response.ok) {

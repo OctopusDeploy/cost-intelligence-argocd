@@ -293,3 +293,50 @@ describe('getDailyCosts', () => {
     expect(requested).toContain('/extensions/cost-intel/api/cost-analysis/waste?cluster=eks-hub');
   });
 });
+
+describe('the cluster parts of /config', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // The names the service has found so far: the first answer comes before its first read of them.
+  const discovery = (answers: object[]): Route => {
+    let calls = 0;
+    return url => (url.endsWith('/api/cost-analysis/config') ? { body: answers[Math.min(calls++, answers.length - 1)] } : undefined);
+  };
+
+  it('is asked again after a minute, so clusters found after the first answer appear', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const fetchMock = stubFetch(
+      anyApp,
+      discovery([{ clusters: [] }, { clusters: [{ id: 'eks-prod' }] }]),
+    );
+    const { default: api } = await loadApi();
+
+    expect(await api.getClusters()).toEqual([]);
+    expect(await api.getClusters()).toEqual([]);
+    expect(headersOf(fetchMock, '/api/cost-analysis/config')).toHaveLength(1);
+
+    vi.setSystemTime(Date.now() + 61_000);
+    expect(await api.getClusters()).toEqual([{ id: 'eks-prod' }]);
+    expect(headersOf(fetchMock, '/api/cost-analysis/config')).toHaveLength(2);
+  });
+
+  it('keeps measured and known clusters for a minute, then reads them again', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const fetchMock = stubFetch(
+      anyApp,
+      discovery([{ knownClusters: [] }, { knownClusters: ['eks-prod'], measuredClusters: [{ name: 'eks-prod' }] }]),
+    );
+    const { default: api } = await loadApi();
+
+    expect(await api.getKnownClusters()).toEqual([]);
+    expect(await api.getMeasuredClusters()).toEqual([]);
+    expect(headersOf(fetchMock, '/api/cost-analysis/config')).toHaveLength(1);
+
+    vi.setSystemTime(Date.now() + 61_000);
+    expect(await api.getKnownClusters()).toEqual(['eks-prod']);
+    expect(await api.getMeasuredClusters()).toHaveLength(1);
+    expect(headersOf(fetchMock, '/api/cost-analysis/config')).toHaveLength(2);
+  });
+});
