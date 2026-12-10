@@ -316,6 +316,24 @@ describe('NamespaceDashboard', () => {
     expect(screen.getByRole('heading', { level: 3 }).textContent).toBe('prometheus');
   });
 
+  it('replaces a bare namespace in the link by the first cluster that has it', () => {
+    window.history.replaceState(null, '', '/cost-intelligence?costNs=monitoring');
+    setSelectedNs.mockClear();
+    withNamespaceData({
+      namespaces: [
+        { namespace: 'monitoring', cluster: 'prod', totalCost: 900, idleCost: 100, appCount: 1, measuredAt },
+        { namespace: 'monitoring', cluster: 'staging', totalCost: 400, idleCost: 50, appCount: 1, measuredAt },
+      ],
+      selectedNs: 'monitoring',
+    });
+
+    render(<NamespaceDashboard />);
+
+    // Left bare, the selection would read the namespaces of that name in both clusters as one.
+    expect(setSelectedNs).toHaveBeenCalledWith('prod/monitoring');
+    expect(new URLSearchParams(window.location.search).get('costNs')).toBe('prod/monitoring');
+  });
+
   it('puts the namespace being read into the URL', () => {
     render(<NamespaceDashboard />);
 

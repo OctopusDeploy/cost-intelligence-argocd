@@ -198,10 +198,15 @@ const NamespacesView: React.FC<NamespacesViewProps> = ({ all, clusterCount, clus
   // between namespaces. When it names none, or names one that is gone by the time the link is
   // opened, the list falls back to the most expensive namespace and the address bar is corrected to
   // match — by replacing, so the correction is not a step to go Back through.
+  // A bare name in the URL (the link from an application) is replaced by the key of the namespace it
+  // names, so it can't bring back a selection that reads that name in every cluster.
   useEffect(() => {
     if (!selectedNs) return;
-    if (urlNamespace !== '' && findNamespace(namespaces, urlNamespace)) {
-      if (urlNamespace !== selectedNs) setSelectedNs(urlNamespace);
+    const named = urlNamespace !== '' ? findNamespace(namespaces, urlNamespace) : undefined;
+    if (named) {
+      const key = namespaceKey(named);
+      if (key !== selectedNs) setSelectedNs(key);
+      if (key !== urlNamespace) onSelectNamespace(key, 'replace');
       return;
     }
     onSelectNamespace(selectedNs, 'replace');

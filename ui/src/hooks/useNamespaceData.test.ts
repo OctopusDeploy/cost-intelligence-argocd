@@ -47,6 +47,18 @@ describe('useNamespaceData', () => {
     expect(vi.mocked(fetchNamespaceApps)).toHaveBeenCalledWith('prometheus');
   });
 
+  it('turns a bare namespace into the key of the first cluster that has it, and reads only that cluster', async () => {
+    vi.mocked(fetchNamespaces).mockResolvedValue([
+      { ...summary('monitoring', 900), cluster: 'prod' },
+      { ...summary('monitoring', 400), cluster: 'staging' },
+    ]);
+    const { result } = renderHook(() => useNamespaceData('monitoring'));
+    await settle();
+
+    expect(result.current.selectedNs).toBe('prod/monitoring');
+    expect(vi.mocked(fetchNamespaceApps)).toHaveBeenLastCalledWith('monitoring', 'prod');
+  });
+
   it('falls back to the most expensive namespace when the one it is given is gone', async () => {
     const { result } = renderHook(() => useNamespaceData('deleted'));
     await settle();

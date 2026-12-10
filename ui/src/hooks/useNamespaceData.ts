@@ -49,9 +49,12 @@ export function useNamespaceData(initialNamespace: string | null = null): UseNam
       const list = await fetchNamespaces();
       setNamespaces(list);
       setNamespacesError(null);
-      setSelectedNs(current =>
-        current && findNamespace(list, current) ? current : (list[0] ? namespaceKey(list[0]) : null)
-      );
+      // The selection becomes the key of the namespace it names: a bare name, as an application links
+      // it, would otherwise read the namespaces of that name in every cluster as one.
+      setSelectedNs(current => {
+        const match = current ? findNamespace(list, current) : undefined;
+        return match ? namespaceKey(match) : list[0] ? namespaceKey(list[0]) : null;
+      });
     } catch (err) {
       if (!background) setNamespacesError(errorMessage(err, 'Failed to fetch namespaces'));
     } finally {
