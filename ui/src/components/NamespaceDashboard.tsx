@@ -240,7 +240,7 @@ const NamespacesView: React.FC<NamespacesViewProps> = ({ all, clusterCount, clus
             label: all ? 'All clusters monthly cost' : clusterName ? `${clusterName} monthly cost` : 'Cluster monthly cost',
             // The sum of the namespaces as listed, so the list adds up to it. Shares use the exact sum.
             value: formatMoney(sumRounded(namespaces.map(ns => ns.totalCost))),
-            detail: `${all ? `${pluralize(clusterCount, 'cluster')} · ` : ''}${pluralize(namespaces.length, 'namespace')} · ${pluralize(appCount, 'app')} · last 24 h × 30 days`,
+            detail: `${all ? `${pluralize(clusterCount, 'cluster')} · ` : ''}${pluralize(namespaces.length, 'namespace')} · ${pluralize(appCount, 'app')} · projected from the last 24 h`,
           },
           clusterIdleStat(namespaces, onShowIdleApps, t),
           ...(all

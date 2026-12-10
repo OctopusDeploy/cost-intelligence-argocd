@@ -147,7 +147,7 @@ describe('NamespaceDashboard', () => {
   it('summarises the cluster and explains a missing control plane fee', () => {
     render(<NamespaceDashboard />);
 
-    expect(stat('Cluster monthly cost')).toEqual({ value: '$2,883.60', detail: '2 namespaces · 3 apps · last 24 h × 30 days' });
+    expect(stat('Cluster monthly cost')).toEqual({ value: '$2,883.60', detail: '2 namespaces · 3 apps · projected from the last 24 h' });
     expect(stat('Control plane fee')).toEqual({ value: 'Not available', detail: 'OpenCost did not return cluster assets' });
     expect(stat('Pricing').value).toBe('Estimated');
   });
