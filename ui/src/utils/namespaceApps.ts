@@ -144,7 +144,10 @@ export function splitNamespaceByApp(
   // Pods the backend grouped by label (CI job pods by team and project) follow, largest first.
   const groups = new Map<string, PodCost[]>();
   for (const pod of unmanaged) {
-    if (pod.group) groups.set(pod.group, [...(groups.get(pod.group) ?? []), pod]);
+    if (!pod.group) continue;
+    const grouped = groups.get(pod.group);
+    if (grouped) grouped.push(pod);
+    else groups.set(pod.group, [pod]);
   }
   apps.push(
     ...[...groups]
