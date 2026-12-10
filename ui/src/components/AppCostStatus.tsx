@@ -122,8 +122,10 @@ class StatusBoundary extends React.Component<{ children: React.ReactNode }, { fa
   }
 }
 
+// The item is keyed by the application: Argo CD can hand this extension another application without
+// remounting it, and useCostData keeps the last application's data while the next one loads.
 export const AppCostStatus: React.FC<Props> = props => (
   <StatusBoundary>
-    <AppCostStatusItem {...props} />
+    <AppCostStatusItem key={`${props.application?.metadata?.namespace}:${props.application?.metadata?.name}`} {...props} />
   </StatusBoundary>
 );
