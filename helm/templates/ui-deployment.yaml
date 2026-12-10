@@ -21,6 +21,7 @@ spec:
         component: ui
     spec:
       serviceAccountName: {{ include "cost-intelligence-argocd.serviceAccountName" . }}
+      automountServiceAccountToken: false
       {{- if .Values.security.podSecurityContext }}
       securityContext:
         {{- toYaml .Values.security.podSecurityContext | nindent 8 }}
