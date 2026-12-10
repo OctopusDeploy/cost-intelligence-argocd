@@ -23,6 +23,29 @@ describe('summarizeCostTrend', () => {
     expect(summary?.level).toBe('critical');
   });
 
+  it('counts a day without a cost as zero, so a cost that stopped is not compared across the gap', () => {
+    // Recorded through 8 November and not since: the last two calendar weeks are mostly zero, not the
+    // last 14 days that have a cost.
+    const day = (offset: number, totalCost: number): DailyCost => ({
+      date: new Date(Date.UTC(2026, 9, 20 + offset)).toISOString().slice(0, 10),
+      totalCost,
+      cpuCost: 0,
+      memoryCost: 0,
+      networkCost: 0,
+      storageCost: 0,
+    });
+    const recorded = Array.from({ length: 20 }, (_, i) => day(i, i < 12 ? 5 : 10));
+
+    const summary = summarizeCostTrend(recorded, 30, NOW);
+
+    expect(summary?.change).toBe(-1);
+    expect(summary?.level).toBe('ok');
+  });
+
+  it('has no trend for an application whose history is shorter than two weeks, whatever the window', () => {
+    expect(summarizeCostTrend(series([1, ...Array(10).fill(10)]), 30, NOW)).toBeNull();
+  });
+
   it('reports a falling cost as ok', () => {
     const summary = summarizeCostTrend(series([1, ...Array(7).fill(10), ...Array(7).fill(8)]), 30, NOW);
     expect(summary?.change).toBeCloseTo(-0.2);
