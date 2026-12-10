@@ -12,7 +12,8 @@ import { PodCost } from '../utils/api';
 // to it.
 const columns = (optional: number) =>
   `48px ${NAME_COLUMN} 112px 56px 104px 104px ${'104px '.repeat(optional)}104px 132px ${SPACER_COLUMN}`;
-const MIN_TABLE_WIDTH = '820px';
+// Each optional column widens the grid by its 104px, so the table scrolls rather than clipping it.
+const minTableWidth = (optional: number) => `${820 + 104 * optional}px`;
 
 interface OptionalColumn {
   label: string;
@@ -79,7 +80,7 @@ export const ControllerCostTable: React.FC<Props> = ({ groups }) => {
         {plural(groups.length, 'controller')} · {plural(podCount, 'pod')} · monthly cost
       </div>
       <div style={{ overflowX: 'auto' }}>
-        <div role="table" aria-label="Monthly cost by controller" style={{ minWidth: MIN_TABLE_WIDTH }}>
+        <div role="table" aria-label="Monthly cost by controller" style={{ minWidth: minTableWidth(shown.length) }}>
           <div role="rowgroup">
             <div
               role="row"

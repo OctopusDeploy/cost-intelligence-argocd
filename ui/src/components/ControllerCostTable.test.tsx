@@ -135,4 +135,29 @@ describe('ControllerCostTable', () => {
     const cells = within(screen.getAllByRole('row')[1]).getAllByRole('cell').map(cell => cell.textContent);
     expect(cells.filter(text => text?.startsWith('$'))).toEqual(['$10.00', '$5.00', '$4.00', '$1.00', '$20.00']);
   });
+
+  it('widens its minimum with each optional column, so a narrow plugin scrolls instead of clipping', () => {
+    const group = {
+      key: 'Deployment/web',
+      kind: 'Deployment',
+      name: 'web',
+      pods: [{ ...pod('web-1'), storageCost: 2, networkCost: 3 }],
+      cpuCost: 10,
+      ramCost: 5,
+      storageCost: 2,
+      networkCost: 3,
+      gpuCost: 0,
+      sharedCost: 0,
+      externalCost: 0,
+      totalCost: 20,
+      share: 1,
+    };
+
+    const { unmount } = render(<ControllerCostTable groups={[{ ...group, storageCost: 0, networkCost: 0 }]} />);
+    expect(screen.getByRole('table').style.minWidth).toBe('820px');
+    unmount();
+
+    render(<ControllerCostTable groups={[group]} />);
+    expect(screen.getByRole('table').style.minWidth).toBe('1028px');
+  });
 });
