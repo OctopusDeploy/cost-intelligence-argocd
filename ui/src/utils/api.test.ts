@@ -305,6 +305,22 @@ describe('the cluster parts of /config', () => {
     return url => (url.endsWith('/api/cost-analysis/config') ? { body: answers[Math.min(calls++, answers.length - 1)] } : undefined);
   };
 
+  it('does not keep a refused answer, so one 503 does not hide the clusters until it expires', async () => {
+    let calls = 0;
+    const flaky: Route = url =>
+      url.endsWith('/api/cost-analysis/config')
+        ? ++calls === 1
+          ? { status: 503, body: {} }
+          : { body: { clusters: [{ id: 'eks-prod' }] } }
+        : undefined;
+    const fetchMock = stubFetch(anyApp, flaky);
+    const { default: api } = await loadApi();
+
+    expect(await api.getClusters()).toEqual([]);
+    expect(await api.getClusters()).toEqual([{ id: 'eks-prod' }]);
+    expect(headersOf(fetchMock, '/api/cost-analysis/config')).toHaveLength(2);
+  });
+
   it('is asked again after a minute, so clusters found after the first answer appear', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const fetchMock = stubFetch(

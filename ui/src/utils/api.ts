@@ -418,7 +418,11 @@ class CostIntelligenceAPI {
       this.clustersRequestAt = Date.now();
       this.clustersRequest = (async () => {
         const response = await fetch(`${this.baseUrl}/api/cost-analysis/config`, { headers: await this.anyAppHeaders() });
-        if (!response.ok) return [];
+        if (!response.ok) {
+          // Not kept: a refusal (or a proxy hiccup) must not hide the cluster picker until the answer expires.
+          this.clustersRequest = null;
+          return [];
+        }
         const { clusters } = (await response.json()) as { clusters?: ClusterChoice[] };
         return clusters ?? [];
       })().catch(() => {
