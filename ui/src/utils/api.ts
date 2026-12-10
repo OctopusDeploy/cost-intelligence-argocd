@@ -183,7 +183,11 @@ export interface MonthCost {
   // toDate plus the rest of the month at the run rate of the last complete days.
   projected: number;
   dailyRunRate: number;
+  // How many complete days the run rate averages: up to 7, fewer for an application whose history is shorter.
   runRateDays: number;
+  // Set when no day is complete yet: the run rate is then the first hours of data stretched over a day,
+  // an early figure.
+  estimated?: boolean;
   daysElapsed: number;
   daysInMonth: number;
 }

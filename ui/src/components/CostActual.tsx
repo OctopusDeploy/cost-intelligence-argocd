@@ -22,6 +22,7 @@ import {
   NOT_TIED_TO_A_POD,
   asApplication,
   measuredAtInstall,
+  monthBasis,
   previousMeasurement,
   recommendCpuRequest,
   SharedNamespace,
@@ -92,6 +93,7 @@ export const CostActual: React.FC<CostActualProps> = ({
   const cloud = data.cloudEstimate?.totalMonthlyCost ?? 0;
   // The sum of the two figures as shown, so the Kubernetes cost stays the one on every page.
   const monthlyCost = sumRounded([kubernetes, cloud]);
+  const monthLabel = month ? monthBasis(month).label : null;
   // A budget is the application's own, so a record that measured the whole namespace can't be held to it.
   const budget = measuredAlone ? readBudget(budgetAnnotation, monthlyCost) : null;
   const change = costChange(latest, previous);
@@ -159,7 +161,7 @@ export const CostActual: React.FC<CostActualProps> = ({
                 {
                   label: 'This month',
                   value: formatMoney(month.projected),
-                  detail: `${formatMoney(month.toDate)} so far, day ${month.daysElapsed} of ${month.daysInMonth}`,
+                  detail: `${formatMoney(month.toDate)} so far, day ${month.daysElapsed} of ${month.daysInMonth}${monthLabel ? ` · ${monthLabel}` : ''}`,
                 },
               ]
             : []),

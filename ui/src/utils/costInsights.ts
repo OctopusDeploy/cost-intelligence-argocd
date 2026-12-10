@@ -1,4 +1,4 @@
-import { CostData, EfficiencyMetrics } from './api';
+import { CostData, EfficiencyMetrics, MonthCost } from './api';
 import { isPartialMeasurement } from './format';
 import { ManagedResource, ownedByAny } from './ownership';
 import { ControllerGroup, groupPodsByController } from './podGroups';
@@ -8,6 +8,21 @@ export interface CostChange {
   previous: number;
   // fraction is the signed relative change, e.g. -0.86 for a drop of 86%.
   fraction: number;
+}
+
+// monthBasis says what a month's projection rests on: the average daily cost of the last complete days,
+// up to 7 and fewer for a young application, or, before any day is complete, the first hours of data
+// stretched over a day. sentence ends "the month ..."; label is short, and null for the usual 7 days.
+export function monthBasis(month: Pick<MonthCost, 'estimated' | 'runRateDays'>): { sentence: string; label: string | null } {
+  if (month.estimated) return { sentence: 'projected from the first hours of data, an early figure', label: 'early figure' };
+  const days = month.runRateDays;
+  if (days > 0 && days < 7) {
+    return {
+      sentence: `projected at the average daily cost of the last ${days === 1 ? 'complete day' : `${days} complete days`}`,
+      label: `${days}-day rate`,
+    };
+  }
+  return { sentence: 'projected at the average daily cost of the last 7 days', label: null };
 }
 
 // measuredAtInstall reports whether a record was measured when the service started rather than after a

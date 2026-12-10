@@ -3,12 +3,12 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { AppCostStatus } from './AppCostStatus';
 
-const costData = vi.hoisted(() => ({ current: null as unknown, retain: false }));
+const costData = vi.hoisted(() => ({ current: null as unknown, retain: false, month: null as unknown }));
 // With retain, the mock keeps the data it first returned, as useCostData does while the next application loads.
 vi.mock('../hooks/useCostData', () => ({
   useCostData: () => {
     const [first] = useState(costData.current);
-    return { data: costData.retain ? first : costData.current };
+    return { data: costData.retain ? first : costData.current, month: costData.month };
   },
 }));
 vi.mock('../hooks/useMeasuredClusters', () => ({ useMeasuredClusters: () => [] }));
@@ -50,6 +50,25 @@ describe('AppCostStatus', () => {
       expect(screen.getByText('$250.00')).toBeTruthy();
     } finally {
       costData.retain = false;
+    }
+  });
+
+  it('says what the month figure rests on when it is not the usual 7 days', () => {
+    costData.current = { scope: 'application', totalMonthlyCost: 100 };
+    const month = { month: '2026-11', toDate: 4, projected: 120, dailyRunRate: 4, runRateDays: 7, daysElapsed: 9, daysInMonth: 30 };
+    try {
+      costData.month = month;
+      const usual = render(<AppCostStatus application={application} />);
+      expect(screen.getByText('$4.00 so far this month, $120.00 projected').title).toContain('the last 7 days');
+      usual.unmount();
+
+      costData.month = { ...month, runRateDays: 0, estimated: true };
+      render(<AppCostStatus application={application} />);
+      const line = screen.getByText('$4.00 so far this month, $120.00 projected (early figure)');
+      expect(line.title).toContain('projected from the first hours of data, an early figure');
+      expect(line.title).not.toContain('7 days');
+    } finally {
+      costData.month = null;
     }
   });
 });

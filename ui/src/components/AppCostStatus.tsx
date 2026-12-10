@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { useCostData } from '../hooks/useCostData';
 import { useMeasuredClusters } from '../hooks/useMeasuredClusters';
 import { AppContext } from '../utils/api';
-import { asApplication } from '../utils/costInsights';
+import { asApplication, monthBasis } from '../utils/costInsights';
 import { Destination, otherCluster } from '../utils/destination';
 import { summarizeCostTrend, TrendLevel } from '../utils/costTrend';
 import { formatMoney, formatSignedPercent, sumRounded } from '../utils/format';
@@ -56,8 +56,9 @@ const AppCostStatusItem: React.FC<Props> = ({ application }) => {
     .filter(Boolean)
     .join(', ');
   // The calendar month, which is what the cloud bill covers: cost so far, and the month at the run rate.
+  const basis = month ? monthBasis(month) : null;
   const monthLine = month
-    ? `${formatMoney(month.toDate)} so far this month, ${formatMoney(month.projected)} projected`
+    ? `${formatMoney(month.toDate)} so far this month, ${formatMoney(month.projected)} projected${basis?.label ? ` (${basis.label})` : ''}`
     : null;
 
   // Without enough history the trend is unknown, and the icon stays green.
@@ -94,7 +95,7 @@ const AppCostStatusItem: React.FC<Props> = ({ application }) => {
       {monthLine && (
         <div
           className="application-status-panel__item-name"
-          title="Cost recorded from the 1st of the month (UTC) through today, and the month at the average daily cost of the last 7 days"
+          title={`Cost recorded from the 1st of the month (UTC) through today, and the month ${basis?.sentence ?? ''}`}
           style={{ margin: '0 0 0.5em' }}
         >
           {monthLine}
