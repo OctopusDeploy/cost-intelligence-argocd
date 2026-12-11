@@ -25,6 +25,14 @@ RUN npm install -g --prefix /opt/http-server http-server@14.1.1
 # Runtime stage - serve plugin from static server
 FROM node:22-alpine
 
+# Pick up the base image's security fixes that its tag has not been rebuilt with yet, and drop
+# npm, corepack and yarn: the runtime only runs node and http-server, and their bundled packages
+# (tar, cross-spawn, picomatch, brace-expansion, ...) are what scanners flag.
+RUN apk upgrade --no-cache zlib libcrypto3 libssl3 busybox busybox-binsh ssl_client \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+       /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
+
 WORKDIR /app
 
 COPY --from=server /opt/http-server /opt/http-server

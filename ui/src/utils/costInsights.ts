@@ -1,4 +1,4 @@
-import { CostData, EfficiencyMetrics } from './api';
+import { CostData, EfficiencyMetrics, MonthCost } from './api';
 import { isPartialMeasurement } from './format';
 import { ManagedResource, ownedByAny } from './ownership';
 import { ControllerGroup, groupPodsByController } from './podGroups';
@@ -8,6 +8,21 @@ export interface CostChange {
   previous: number;
   // fraction is the signed relative change, e.g. -0.86 for a drop of 86%.
   fraction: number;
+}
+
+// monthBasis says what a month's projection rests on: the average daily cost of the last complete days,
+// up to 7 and fewer for a young application, or, before any day is complete, the first hours of data
+// stretched over a day. sentence ends "the month ..."; label is short, and null for the usual 7 days.
+export function monthBasis(month: Pick<MonthCost, 'estimated' | 'runRateDays'>): { sentence: string; label: string | null } {
+  if (month.estimated) return { sentence: 'projected from the first hours of data, an early figure', label: 'early figure' };
+  const days = month.runRateDays;
+  if (days > 0 && days < 7) {
+    return {
+      sentence: `projected at the average daily cost of the last ${days === 1 ? 'complete day' : `${days} complete days`}`,
+      label: `${days}-day rate`,
+    };
+  }
+  return { sentence: 'projected at the average daily cost of the last 7 days', label: null };
 }
 
 // measuredAtInstall reports whether a record was measured when the service started rather than after a
@@ -207,7 +222,7 @@ export function hasRequests(efficiency: EfficiencyMetrics): boolean {
 }
 
 export interface CostSlice {
-  id: 'cpu' | 'memory' | 'storage' | 'network' | 'cloud' | 'loadBalancer' | 'gpu';
+  id: 'cpu' | 'memory' | 'storage' | 'network' | 'cloud' | 'loadBalancer' | 'gpu' | 'shared' | 'external';
   label: string;
   value: number;
   // slot is a fixed index into the categorical palette, so each cost keeps its colour.
@@ -226,6 +241,14 @@ export function costSlices(data: CostData): CostSlice[] {
     { label: 'NAT gateway', value: totals?.networkNatGatewayCost ?? 0 },
   ].filter(part => part.value > 0);
 
+  // Shared cost is a part of the total only when it was asked for (sharedCostIncluded); otherwise it
+  // is reported beside the total, not in it. Its sources are named: a namespace or tenancy costs.
+  const sharedParts = Object.entries(totals?.sharedCostBreakdown ?? {})
+    .map(([label, value]) => ({ label, value }))
+    .filter(part => part.value > 0)
+    .sort((a, b) => b.value - a.value);
+  const included = totals?.sharedCostIncluded ? (totals.sharedCost ?? 0) : 0;
+
   const slices: CostSlice[] = [
     { id: 'cpu', label: 'CPU', value: totals?.cpuCost ?? 0, slot: 0 },
     { id: 'memory', label: 'Memory', value: totals?.memoryCost ?? 0, slot: 1 },
@@ -240,6 +263,19 @@ export function costSlices(data: CostData): CostSlice[] {
     { id: 'cloud', label: 'Cloud services', value: data.cloudEstimate?.totalMonthlyCost ?? 0, slot: 4 },
     { id: 'loadBalancer', label: 'Load balancer', value: totals?.loadBalancerCost ?? 0, slot: 5 },
     { id: 'gpu', label: 'GPU', value: totals?.gpuCost ?? 0, slot: 6 },
+    {
+      id: 'shared',
+      label: 'Shared cost',
+      value: included,
+      slot: 7,
+      children: sharedParts.length > 0 ? sharedParts : undefined,
+    },
+    {
+      id: 'external',
+      label: 'External cost',
+      value: totals?.externalCostIncluded ? (totals.externalCost ?? 0) : 0,
+      slot: 8,
+    },
   ];
   return slices.filter(slice => slice.value > 0);
 }

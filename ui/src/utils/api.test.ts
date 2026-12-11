@@ -240,6 +240,23 @@ describe('application requests', () => {
   });
 });
 
+describe('getMonthCost', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('reads the calendar month of the application', async () => {
+    const month = { month: '2026-11', toDate: 34.5, projected: 60, dailyRunRate: 2, runRateDays: 7, daysElapsed: 18, daysInMonth: 30 };
+    const fetchMock = stubFetch(url => (url.includes('/month') ? { body: { available: true, month } } : undefined));
+    const { default: api } = await loadApi();
+
+    const got = await api.getMonthCost('redis');
+
+    expect(String(fetchMock.mock.calls[0][0])).toBe('/extensions/cost-intel/api/cost-analysis/redis/month');
+    expect(got?.month?.projected).toBe(60);
+  });
+});
+
 describe('getDailyCosts', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -256,5 +273,86 @@ describe('getDailyCosts', () => {
       '/extensions/cost-intel/api/cost-analysis/redis/daily?days=30',
       '/extensions/cost-intel/api/cost-analysis/redis/daily?from=2026-09-01&to=2026-09-30',
     ]);
+  });
+
+  it('reach the fetch helpers: the cluster picked on the default export is the one they read', async () => {
+    const fetchMock = stubFetch(anyApp, config({ namespace: 'argocd', name: 'cost-intel' }), gateApp('platform'), url =>
+      url.includes('/api/cost-analysis/waste') || url.includes('/api/cost-analysis/namespaces')
+        ? { body: { namespaces: [], apps: [] } }
+        : undefined
+    );
+    const { default: api, fetchNamespaces, fetchWasteRanking } = await loadApi();
+    api.setCluster('eks-eu');
+    api.setClusterFilter('eks-hub');
+
+    await fetchNamespaces();
+    await fetchWasteRanking();
+
+    const requested = fetchMock.mock.calls.map(([url]) => String(url));
+    expect(requested).toContain('/extensions/cost-intel/api/cost-analysis/namespaces?cluster=eks-eu');
+    expect(requested).toContain('/extensions/cost-intel/api/cost-analysis/waste?cluster=eks-hub');
+  });
+});
+
+describe('the cluster parts of /config', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // The names the service has found so far: the first answer comes before its first read of them.
+  const discovery = (answers: object[]): Route => {
+    let calls = 0;
+    return url => (url.endsWith('/api/cost-analysis/config') ? { body: answers[Math.min(calls++, answers.length - 1)] } : undefined);
+  };
+
+  it('does not keep a refused answer, so one 503 does not hide the clusters until it expires', async () => {
+    let calls = 0;
+    const flaky: Route = url =>
+      url.endsWith('/api/cost-analysis/config')
+        ? ++calls === 1
+          ? { status: 503, body: {} }
+          : { body: { clusters: [{ id: 'eks-prod' }] } }
+        : undefined;
+    const fetchMock = stubFetch(anyApp, flaky);
+    const { default: api } = await loadApi();
+
+    expect(await api.getClusters()).toEqual([]);
+    expect(await api.getClusters()).toEqual([{ id: 'eks-prod' }]);
+    expect(headersOf(fetchMock, '/api/cost-analysis/config')).toHaveLength(2);
+  });
+
+  it('is asked again after a minute, so clusters found after the first answer appear', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const fetchMock = stubFetch(
+      anyApp,
+      discovery([{ clusters: [] }, { clusters: [{ id: 'eks-prod' }] }]),
+    );
+    const { default: api } = await loadApi();
+
+    expect(await api.getClusters()).toEqual([]);
+    expect(await api.getClusters()).toEqual([]);
+    expect(headersOf(fetchMock, '/api/cost-analysis/config')).toHaveLength(1);
+
+    vi.setSystemTime(Date.now() + 61_000);
+    expect(await api.getClusters()).toEqual([{ id: 'eks-prod' }]);
+    expect(headersOf(fetchMock, '/api/cost-analysis/config')).toHaveLength(2);
+  });
+
+  it('keeps measured and known clusters for a minute, then reads them again', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const fetchMock = stubFetch(
+      anyApp,
+      discovery([{ knownClusters: [] }, { knownClusters: ['eks-prod'], measuredClusters: [{ name: 'eks-prod' }] }]),
+    );
+    const { default: api } = await loadApi();
+
+    expect(await api.getKnownClusters()).toEqual([]);
+    expect(await api.getMeasuredClusters()).toEqual([]);
+    expect(headersOf(fetchMock, '/api/cost-analysis/config')).toHaveLength(1);
+
+    vi.setSystemTime(Date.now() + 61_000);
+    expect(await api.getKnownClusters()).toEqual(['eks-prod']);
+    expect(await api.getMeasuredClusters()).toHaveLength(1);
+    expect(headersOf(fetchMock, '/api/cost-analysis/config')).toHaveLength(2);
   });
 });
