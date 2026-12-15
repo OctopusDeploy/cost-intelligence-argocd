@@ -68,8 +68,9 @@ plan = {
 open(f'{out}/review-plan.txt', 'w').write(''.join(f'{k}={v}\n' for k, v in plan.items()))
 EOF
 
-# a truncated diff ends mid-hunk or is exactly at gh's size cap
-if grep -q 'diff too large' "$RAW" 2>/dev/null; then
+# GitHub marks a diff it cut short with a line that starts with this text; a diff line
+# never does (it starts with +, - or a space), so reviewing this file does not trip it
+if grep -q '^diff too large' "$RAW" 2>/dev/null; then
   echo "fetch-diff: diff truncated by GitHub; review per file with 'gh pr diff' + git" >&2
   exit 3
 fi
