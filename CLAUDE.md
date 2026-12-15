@@ -111,6 +111,8 @@ golangci-lint v2 (`.golangci.yaml`), formatting with `gofumpt` + `goimports` (`g
 
 Read [Writing tests](CONTRIBUTING.md#writing-tests) before writing a Go or UI test (jsdom limits, fake timers, stubbing widths).
 
+Before pushing, review the change with the `review-change` skill (`.claude/skills/review-change`): checklists per area plus scenario checks. It only reads and posts nothing.
+
 ## UI plugin
 
 Two extensions (`src/index.tsx`): the app tab `CostPanel` and the system page `NamespaceDashboard` at `/cost-intelligence`; the latter registers inside `setTimeout(0)` on purpose. Full conventions: [ui/README.md](ui/README.md#conventions).
