@@ -54,6 +54,24 @@ function ownedByBackend(record: CostData, pod: PodCost): boolean {
   );
 }
 
+interface PodOwner {
+  record: CostData;
+  argoApp: ArgoApplication | undefined;
+  controllers: ReturnType<typeof podOwners>;
+  pods: PodCost[];
+}
+
+// ownerOf finds the application a pod belongs to: the first whose measurement lists the pod, else the
+// first whose controllers (or the backend's own rule) claim it.
+function ownerOf(owners: PodOwner[], pod: PodCost): PodOwner | undefined {
+  return (
+    owners.find(candidate => candidate.argoApp && (candidate.record.ownedPods ?? []).some(owned => owned.name === pod.name)) ??
+    owners.find(
+      candidate => (candidate.argoApp && ownedByBackend(candidate.record, pod)) || ownedByAny(candidate.controllers, pod)
+    )
+  );
+}
+
 // splitNamespaceByApp counts each pod in a namespace once and assigns it to the Argo CD application
 // that manages its controller, by the rule the backend measures an application's own cost with
 // (ownsPod): a CronJob owns the pods of its Jobs and a Rollout those of its ReplicaSets. Every cost record measures the whole
@@ -73,7 +91,7 @@ export function splitNamespaceByApp(
 
   const owners = [...records]
     .sort((a, b) => a.applicationName.localeCompare(b.applicationName))
-    .map(record => {
+    .map((record): PodOwner => {
       const argoApp = argoApps.find(
         app =>
           app.name === record.applicationName &&
@@ -87,11 +105,7 @@ export function splitNamespaceByApp(
 
   const unmanaged: PodCost[] = [];
   for (const pod of latest.pods ?? []) {
-    const owner =
-      owners.find(candidate => candidate.argoApp && (candidate.record.ownedPods ?? []).some(owned => owned.name === pod.name)) ??
-      owners.find(
-        candidate => (candidate.argoApp && ownedByBackend(candidate.record, pod)) || ownedByAny(candidate.controllers, pod)
-      );
+    const owner = ownerOf(owners, pod);
     // A pod reported without a controller is grouped under the one that owns it.
     const resource = owner?.controllers.find(candidate => ownsPod(candidate, pod));
     const named =
