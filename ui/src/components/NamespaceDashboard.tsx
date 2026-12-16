@@ -486,7 +486,7 @@ const NamespaceDetail: React.FC<NamespaceDetailProps> = ({
 
       {applications}
 
-      <OrphanedPodsNotice namespace={namespace.namespace} />
+      <OrphanedPodsNotice namespace={namespace.namespace} cluster={namespace.cluster} />
     </div>
   );
 };

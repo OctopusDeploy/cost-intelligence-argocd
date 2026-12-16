@@ -675,12 +675,14 @@ class CostIntelligenceAPI {
     }
   }
 
-  async getOrphanedPods(namespace: string): Promise<OrphanedPodsResponse> {
+  // getOrphanedPods reads the namespace of cluster when given one (the "All clusters" view lists
+  // namespaces of several), else of the selected cluster.
+  async getOrphanedPods(namespace: string, cluster?: string): Promise<OrphanedPodsResponse> {
     try {
-      const response = await fetch(
-        this.scoped(`${this.baseUrl}/api/cost-analysis/namespace/${encodeURIComponent(namespace)}/orphaned-pods`),
-        { headers: await this.clusterHeaders() }
-      );
+      const url = `${this.baseUrl}/api/cost-analysis/namespace/${encodeURIComponent(namespace)}/orphaned-pods`;
+      const response = await fetch(cluster ? `${url}?cluster=${encodeURIComponent(cluster)}` : this.scoped(url), {
+        headers: await this.clusterHeaders(),
+      });
       if (!response.ok) {
         await this.throwWithBody(response);
       }
@@ -852,8 +854,8 @@ export async function fetchNamespaceApps(namespace: string, cluster?: string): P
   return _api.getNamespaceApps(namespace, cluster);
 }
 
-export async function fetchOrphanedPods(namespace: string): Promise<OrphanedPodsResponse> {
-  return _api.getOrphanedPods(namespace);
+export async function fetchOrphanedPods(namespace: string, cluster?: string): Promise<OrphanedPodsResponse> {
+  return _api.getOrphanedPods(namespace, cluster);
 }
 
 export async function fetchAppOrphanedPods(appName: string, ctx?: AppContext): Promise<OrphanedPodsResponse> {

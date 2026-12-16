@@ -356,3 +356,32 @@ describe('the cluster parts of /config', () => {
     expect(headersOf(fetchMock, '/api/cost-analysis/config')).toHaveLength(2);
   });
 });
+
+describe('orphaned pods of a namespace', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('are read in the cluster the namespace belongs to, even with no cluster selected', async () => {
+    const fetchMock = stubFetch(
+      anyApp,
+      config({ namespace: 'argocd', name: 'cost-intel' }),
+      gateApp('platform'),
+      url => (url.includes('/orphaned-pods') ? { body: { orphanedPods: [], totalWastedCost: 0 } } : undefined)
+    );
+    const { fetchOrphanedPods } = await loadApi();
+
+    await fetchOrphanedPods('shop', 'eks-prod');
+    await fetchOrphanedPods('shop');
+
+    const urls = fetchMock.mock.calls.map(([url]) => String(url)).filter(url => url.includes('/orphaned-pods'));
+    expect(urls).toEqual([
+      '/extensions/cost-intel/api/cost-analysis/namespace/shop/orphaned-pods?cluster=eks-prod',
+      '/extensions/cost-intel/api/cost-analysis/namespace/shop/orphaned-pods',
+    ]);
+  });
+});
