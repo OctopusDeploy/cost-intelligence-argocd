@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { useCostData } from '../hooks/useCostData';
 import { useMeasuredClusters } from '../hooks/useMeasuredClusters';
 import { AppContext } from '../utils/api';
-import { asApplication, monthBasis } from '../utils/costInsights';
+import { asApplication, monthBasis, ownHistory } from '../utils/costInsights';
 import { Destination, otherCluster } from '../utils/destination';
 import { summarizeCostTrend, TrendLevel } from '../utils/costTrend';
 import { formatMoney, formatSignedPercent, sumRounded } from '../utils/format';
@@ -41,11 +41,13 @@ const AppCostStatusItem: React.FC<Props> = ({ application }) => {
   const measuredClusters = useMeasuredClusters(deploysElsewhere);
   const remote = deploysElsewhere && (measuredClusters === null || otherCluster(destination, measuredClusters) !== null);
 
-  const { data, dailyCosts, month } = useCostData(remote ? undefined : name, appCtx, true, 60000);
+  const { data, dailyCosts: allDays, month: wholeMonth, dailyScope, monthScope } = useCostData(remote ? undefined : name, appCtx, true, 60000);
   if (remote || !data) return null;
 
   const latest = asApplication(data, managed);
   if (!latest) return null;
+  const dailyCosts = ownHistory(allDays, dailyScope, data, managed);
+  const month = ownHistory(wholeMonth, monthScope, data, managed);
   const kubernetes = latest.totalMonthlyCost;
   const cloud = data.cloudEstimate?.totalMonthlyCost ?? 0;
   const idle = data.efficiency ? data.efficiency.cpuIdleCost + data.efficiency.ramIdleCost : null;

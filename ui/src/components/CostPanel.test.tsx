@@ -40,6 +40,8 @@ function withMeasurementAge(days: number, measuredHours?: number, record: Partia
         storageCost: 0,
       },
     ],
+    dailyScope: null,
+    monthScope: null,
     refetch,
   });
 }

@@ -3,12 +3,12 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { AppCostStatus } from './AppCostStatus';
 
-const costData = vi.hoisted(() => ({ current: null as unknown, retain: false, month: null as unknown }));
+const costData = vi.hoisted(() => ({ current: null as unknown, retain: false, month: null as unknown, monthScope: null as unknown }));
 // With retain, the mock keeps the data it first returned, as useCostData does while the next application loads.
 vi.mock('../hooks/useCostData', () => ({
   useCostData: () => {
     const [first] = useState(costData.current);
-    return { data: costData.retain ? first : costData.current, month: costData.month };
+    return { data: costData.retain ? first : costData.current, month: costData.month, monthScope: costData.monthScope };
   },
 }));
 vi.mock('../hooks/useMeasuredClusters', () => ({ useMeasuredClusters: () => [] }));
@@ -70,5 +70,42 @@ describe('AppCostStatus', () => {
     } finally {
       costData.month = null;
     }
+  });
+
+  describe('for a record that measured its whole namespace', () => {
+    const month = { month: '2026-11', toDate: 40, projected: 120, dailyRunRate: 4, runRateDays: 7, daysElapsed: 9, daysInMonth: 30 };
+    const pod = (name: string, controller: string) => ({ name, namespace: 'argocd', controller, controllerKind: 'Deployment', cpuCost: 1, ramCost: 1, totalCost: 50 });
+    const legacy = { totalMonthlyCost: 100, pods: [pod('web-1', 'web'), pod('db-1', 'db')] };
+    const ownedBy = (...names: string[]) => ({
+      ...application,
+      status: { resources: names.map(name => ({ kind: 'Deployment', name, namespace: 'argocd' })) },
+    });
+
+    it('leaves out the month when the namespace is shared, as it is the namespace\'s and not the application\'s', () => {
+      costData.current = legacy;
+      costData.month = month;
+      costData.monthScope = 'namespace';
+      try {
+        render(<AppCostStatus application={ownedBy('web')} />);
+        expect(screen.getByText('$50.00')).toBeTruthy();
+        expect(screen.queryByText(/so far this month/)).toBeNull();
+      } finally {
+        costData.month = null;
+        costData.monthScope = null;
+      }
+    });
+
+    it('shows the month when the application has the namespace to itself', () => {
+      costData.current = legacy;
+      costData.month = month;
+      costData.monthScope = 'namespace';
+      try {
+        render(<AppCostStatus application={ownedBy('web', 'db')} />);
+        expect(screen.getByText('$40.00 so far this month, $120.00 projected')).toBeTruthy();
+      } finally {
+        costData.month = null;
+        costData.monthScope = null;
+      }
+    });
   });
 });

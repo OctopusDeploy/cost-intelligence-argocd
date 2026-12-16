@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import api, { AppContext, CostData, CostTrend, DailyCost, MonthCost } from '../utils/api';
 
+type HistoryScope = 'application' | 'namespace';
+
 export interface UseCostDataResult {
   loading: boolean;
   error: string | null;
@@ -9,6 +11,9 @@ export interface UseCostDataResult {
   dailyCosts: DailyCost[] | null;
   // The calendar month so far and projected, null until known or without history.
   month: MonthCost | null;
+  // What the daily and month figures cover, as the service answered. Null until known.
+  dailyScope: HistoryScope | null;
+  monthScope: HistoryScope | null;
   refetch: () => Promise<void>;
 }
 
@@ -24,6 +29,8 @@ export const useCostData = (
   const [trend, setTrend] = useState<CostTrend | null>(null);
   const [dailyCosts, setDailyCosts] = useState<DailyCost[] | null>(null);
   const [month, setMonth] = useState<MonthCost | null>(null);
+  const [dailyScope, setDailyScope] = useState<HistoryScope | null>(null);
+  const [monthScope, setMonthScope] = useState<HistoryScope | null>(null);
 
   const fetchData = useCallback(async () => {
     if (!appName) return;
@@ -43,7 +50,11 @@ export const useCostData = (
       setData(costData);
       setTrend(trendData);
       setDailyCosts(dailyData?.dailyCosts ?? null);
-      if (monthData !== undefined) setMonth(monthData?.available ? (monthData.month ?? null) : null);
+      setDailyScope(dailyData?.scope ?? null);
+      if (monthData !== undefined) {
+        setMonth(monthData?.available ? (monthData.month ?? null) : null);
+        setMonthScope(monthData?.scope ?? null);
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to fetch cost data';
       setError(message);
@@ -68,6 +79,8 @@ export const useCostData = (
     trend,
     dailyCosts,
     month,
+    dailyScope,
+    monthScope,
     refetch: fetchData,
   };
 };

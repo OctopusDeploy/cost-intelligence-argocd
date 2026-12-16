@@ -101,6 +101,19 @@ export function asApplication(record: CostData, managedResources?: ManagedResour
   return sharedNamespace(record, managedResources) ? scopeToApp(record, managedResources) : record;
 }
 
+// ownHistory returns the daily or month figures only when they are the application's own. For a record
+// measured before the service measured applications alone, the service answers for the whole
+// namespace: that is the application's cost when it has the namespace to itself, and otherwise not
+// the figure the narrowed headline shows beside it. Without a scope (an older service), as given.
+export function ownHistory<T>(
+  history: T | null,
+  scope: 'application' | 'namespace' | null,
+  data: CostData,
+  managedResources?: ManagedResource[]
+): T | null {
+  return scope === 'namespace' && sharedNamespace(data, managedResources) ? null : history;
+}
+
 // scopeToApp narrows a measurement to the pods the application's controllers own, so its total is
 // the application's cost rather than the namespace's. Null for a record without pods, which cannot be
 // narrowed.

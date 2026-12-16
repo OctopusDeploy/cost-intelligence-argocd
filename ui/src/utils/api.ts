@@ -170,6 +170,9 @@ export interface DailyCostData {
   applicationName: string;
   namespace: string;
   days: number;
+  // scope says what the figures cover: the application's pods, or its whole namespace (records from
+  // before the service measured applications alone).
+  scope?: 'application' | 'namespace';
   dailyCosts: DailyCost[];
   // "week" when the service's cost backend keeps too little history for monthly aggregates.
   maxGranularity?: 'week';
@@ -196,6 +199,8 @@ export interface MonthCostData {
   applicationName: string;
   namespace: string;
   available: boolean;
+  // scope is what the figures cover, as for DailyCostData.
+  scope?: 'application' | 'namespace';
   month?: MonthCost;
 }
 
