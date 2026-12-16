@@ -76,6 +76,18 @@ describe('NamespaceAppsTable', () => {
     expect(getByRole('columnheader', { name: 'Network' })).toBeTruthy();
   });
 
+  it('shows every share against the namespace cost, the unattributed row included', () => {
+    // $2 of pods and $2 of volumes no pod mounts: the application holds half of the namespace.
+    // The app's own share is of its pods alone, as splitNamespaceByApp computes it: all of them.
+    const pods = { ...app('team-a', 'web'), share: 1 };
+    const { getAllByRole } = render(<NamespaceAppsTable apps={[pods]} totalCost={2} unattributed={2} />);
+
+    const shares = getAllByRole('row')
+      .slice(1)
+      .map(row => within(row).queryByText(/%$/)?.textContent);
+    expect(shares).toEqual(['50%', '50%']);
+  });
+
   it('expands one of two same-named applications from different namespaces', () => {
     const { getAllByRole } = render(
       <NamespaceAppsTable apps={[app('team-a', 'web-a'), app('team-b', 'web-b')]} totalCost={4} />

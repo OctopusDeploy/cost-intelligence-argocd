@@ -31,7 +31,8 @@ export interface AppCost {
   sharedCost: number;
   externalCost: number;
   totalCost: number;
-  // share is the fraction (0–1) of the namespace's cost.
+  // share is the fraction (0–1) of the namespace's pods' cost. The table shows shares of the whole
+  // namespace instead, with the cost no pod accounts for.
   share: number;
   measuredAt: string | null;
 }

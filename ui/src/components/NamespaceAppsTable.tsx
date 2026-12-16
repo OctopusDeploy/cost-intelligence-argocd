@@ -64,6 +64,10 @@ interface Props {
 export const NamespaceAppsTable: React.FC<Props> = ({ apps, totalCost, unattributed = 0 }) => {
   const t = useTokens();
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  // Every share is of the namespace's cost, the unattributed row included, so the column adds up.
+  const unattributedCost = unattributed >= 0.01 ? unattributed : 0;
+  const namespaceTotal = totalCost + unattributedCost;
+  const fractionOf = (cost: number) => (namespaceTotal > 0 ? cost / namespaceTotal : 0);
   const shown = OPTIONAL_COLUMNS.filter(column => apps.some(app => column.app(app) > 0));
 
   const toggle = (key: string) =>
@@ -211,7 +215,7 @@ export const NamespaceAppsTable: React.FC<Props> = ({ apps, totalCost, unattribu
                     {money(app, appTotal)}
                   </span>
                   <span role="cell" style={cell}>
-                    {app.visible && <Share fraction={app.share} t={t} />}
+                    {app.visible && <Share fraction={fractionOf(app.totalCost)} t={t} />}
                   </span>
                   <span role="cell" style={numeric}>
                     {app.measuredAt && (
@@ -294,7 +298,7 @@ export const NamespaceAppsTable: React.FC<Props> = ({ apps, totalCost, unattribu
                           {formatMoney(controllerTotal)}
                         </span>
                         <span role="cell" style={cell}>
-                          <Share fraction={totalCost > 0 ? controller.totalCost / totalCost : 0} t={t} />
+                          <Share fraction={fractionOf(controller.totalCost)} t={t} />
                         </span>
                         <span role="cell" />
                       </div>
@@ -324,7 +328,7 @@ export const NamespaceAppsTable: React.FC<Props> = ({ apps, totalCost, unattribu
                               {formatMoney(total)}
                             </span>
                             <span role="cell" style={cell}>
-                              <Share fraction={totalCost > 0 ? pod.totalCost / totalCost : 0} t={t} />
+                              <Share fraction={fractionOf(pod.totalCost)} t={t} />
                             </span>
                             <span role="cell" />
                           </div>
@@ -361,7 +365,7 @@ export const NamespaceAppsTable: React.FC<Props> = ({ apps, totalCost, unattribu
                   {formatMoney(unattributed)}
                 </span>
                 <span role="cell" style={cell}>
-                  <Share fraction={unattributed / (totalCost + unattributed)} t={t} />
+                  <Share fraction={fractionOf(unattributed)} t={t} />
                 </span>
                 <span role="cell" />
               </div>
