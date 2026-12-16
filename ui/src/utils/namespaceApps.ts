@@ -45,30 +45,44 @@ export interface NamespaceBreakdown {
   latest: CostData | null;
 }
 
-// ownedByBackend tells whether the backend listed the pod, or its controller, among those the
-// application owns. It knows the labels and kinds the UI cannot.
-function ownedByBackend(record: CostData, pod: PodCost): boolean {
-  return (record.ownedPods ?? []).some(
-    owned =>
-      owned.name === pod.name ||
-      (Boolean(owned.controller) && owned.controller === pod.controller && (owned.controllerKind ?? '') === (pod.controllerKind ?? ''))
-  );
+// BackendOwned indexes the pods and controllers a measurement lists as the application's own, so each
+// pod of the namespace is looked up without scanning the list.
+interface BackendOwned {
+  names: Set<string>;
+  controllers: Set<string>;
+}
+
+const controllerKey = (controller: string, kind: string | undefined) => `${kind ?? ''}/${controller}`;
+
+function indexOwned(record: CostData): BackendOwned {
+  const owned: BackendOwned = { names: new Set(), controllers: new Set() };
+  for (const pod of record.ownedPods ?? []) {
+    owned.names.add(pod.name);
+    if (pod.controller) owned.controllers.add(controllerKey(pod.controller, pod.controllerKind));
+  }
+  return owned;
 }
 
 interface PodOwner {
   record: CostData;
   argoApp: ArgoApplication | undefined;
   controllers: ReturnType<typeof podOwners>;
+  owned: BackendOwned;
   pods: PodCost[];
 }
 
 // ownerOf finds the application a pod belongs to: the first whose measurement lists the pod, else the
-// first whose controllers (or the backend's own rule) claim it.
+// first whose controllers (or the backend's own rule, which knows the labels and kinds the UI cannot)
+// claim it.
 function ownerOf(owners: PodOwner[], pod: PodCost): PodOwner | undefined {
   return (
-    owners.find(candidate => candidate.argoApp && (candidate.record.ownedPods ?? []).some(owned => owned.name === pod.name)) ??
+    owners.find(candidate => candidate.argoApp && candidate.owned.names.has(pod.name)) ??
     owners.find(
-      candidate => (candidate.argoApp && ownedByBackend(candidate.record, pod)) || ownedByAny(candidate.controllers, pod)
+      candidate =>
+        (candidate.argoApp &&
+          Boolean(pod.controller) &&
+          candidate.owned.controllers.has(controllerKey(pod.controller, pod.controllerKind))) ||
+        ownedByAny(candidate.controllers, pod)
     )
   );
 }
@@ -101,7 +115,7 @@ export function splitNamespaceByApp(
       const controllers = podOwners(argoApp?.resources ?? []).filter(
         resource => (resource.namespace ?? namespace) === namespace
       );
-      return { record, argoApp, controllers, pods: [] as PodCost[] };
+      return { record, argoApp, controllers, owned: indexOwned(record), pods: [] as PodCost[] };
     });
 
   const unmanaged: PodCost[] = [];
