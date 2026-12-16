@@ -87,9 +87,11 @@ export function splitNamespaceByApp(
 
   const unmanaged: PodCost[] = [];
   for (const pod of latest.pods ?? []) {
-    const owner = owners.find(
-      candidate => (candidate.argoApp && ownedByBackend(candidate.record, pod)) || ownedByAny(candidate.controllers, pod)
-    );
+    const owner =
+      owners.find(candidate => candidate.argoApp && (candidate.record.ownedPods ?? []).some(owned => owned.name === pod.name)) ??
+      owners.find(
+        candidate => (candidate.argoApp && ownedByBackend(candidate.record, pod)) || ownedByAny(candidate.controllers, pod)
+      );
     // A pod reported without a controller is grouped under the one that owns it.
     const resource = owner?.controllers.find(candidate => ownsPod(candidate, pod));
     const named =
