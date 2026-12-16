@@ -37,13 +37,13 @@ export const useCostData = (
         api.getCostTrend(appName, 30, appCtx),
         api.getDailyCosts(appName, 30, appCtx),
         // The month is an addition: an older service without the route must not break the rest.
-        api.getMonthCost(appName, appCtx).catch(() => null),
+        api.getMonthCost(appName, appCtx).catch(() => undefined),
       ]);
 
       setData(costData);
       setTrend(trendData);
       setDailyCosts(dailyData?.dailyCosts ?? null);
-      setMonth(monthData?.available ? (monthData.month ?? null) : null);
+      if (monthData !== undefined) setMonth(monthData?.available ? (monthData.month ?? null) : null);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to fetch cost data';
       setError(message);
