@@ -125,6 +125,20 @@ describe('CostActual', () => {
     });
   });
 
+  it('says when the month is projected from fewer than 7 days, or from the first hours of data', () => {
+    const month = { month: '2026-11', toDate: 12, projected: 360, dailyRunRate: 12, runRateDays: 7, daysElapsed: 9, daysInMonth: 30 };
+    const monthStat = (overrides: object) => {
+      const { unmount } = render(<CostActual data={fixture()} trend={null} loading={false} error={null} month={{ ...month, ...overrides }} />);
+      const result = stat('This month');
+      unmount();
+      return result;
+    };
+
+    expect(monthStat({}).detail).toBe('$12.00 so far, day 9 of 30');
+    expect(monthStat({ runRateDays: 3 }).detail).toBe('$12.00 so far, day 9 of 30 · 3-day rate');
+    expect(monthStat({ runRateDays: 0, estimated: true }).detail).toBe('$12.00 so far, day 9 of 30 · early figure');
+  });
+
   it('summarises cost, change, idle spend and pricing', () => {
     const data = fixture();
     render(<CostActual data={data} trend={trendWithPrevious(data)} loading={false} error={null} />);

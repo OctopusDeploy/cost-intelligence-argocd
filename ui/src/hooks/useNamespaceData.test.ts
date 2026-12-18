@@ -47,6 +47,18 @@ describe('useNamespaceData', () => {
     expect(vi.mocked(fetchNamespaceApps)).toHaveBeenCalledWith('prometheus');
   });
 
+  it('turns a bare namespace into the key of the first cluster that has it, and reads only that cluster', async () => {
+    vi.mocked(fetchNamespaces).mockResolvedValue([
+      { ...summary('monitoring', 900), cluster: 'prod' },
+      { ...summary('monitoring', 400), cluster: 'staging' },
+    ]);
+    const { result } = renderHook(() => useNamespaceData('monitoring'));
+    await settle();
+
+    expect(result.current.selectedNs).toBe('prod/monitoring');
+    expect(vi.mocked(fetchNamespaceApps)).toHaveBeenLastCalledWith('monitoring', 'prod');
+  });
+
   it('falls back to the most expensive namespace when the one it is given is gone', async () => {
     const { result } = renderHook(() => useNamespaceData('deleted'));
     await settle();
@@ -107,5 +119,22 @@ describe('useNamespaceData', () => {
     await advance(REFRESH_MS * 3);
 
     expect(vi.mocked(fetchNamespaces)).not.toHaveBeenCalled();
+  });
+
+  it('keeps a namespace of the same name on two clusters apart', async () => {
+    vi.mocked(fetchNamespaces).mockResolvedValue([
+      { ...summary('monitoring', 900), cluster: 'eks-a' },
+      { ...summary('monitoring', 400), cluster: 'eks-b' },
+    ]);
+    const { result } = renderHook(() => useNamespaceData());
+    await settle();
+
+    expect(result.current.selectedNs).toBe('eks-a/monitoring');
+    expect(vi.mocked(fetchNamespaceApps)).toHaveBeenLastCalledWith('monitoring', 'eks-a');
+
+    act(() => result.current.setSelectedNs('eks-b/monitoring'));
+    await settle();
+    expect(vi.mocked(fetchNamespaceApps)).toHaveBeenLastCalledWith('monitoring', 'eks-b');
+    expect(result.current.selectedNs).toBe('eks-b/monitoring');
   });
 });
