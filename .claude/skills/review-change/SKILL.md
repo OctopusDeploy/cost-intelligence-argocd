@@ -53,7 +53,24 @@ SCRATCH="$(mktemp -d)"
 It writes `review-source.diff` (vendor, `ui/dist`, `go.sum` and lockfiles stripped),
 `review-files-source.txt`, `review-files-skipped.txt`, `review-plan.txt` and, for
 PRs, `review-pr.json`. It exits non-zero if the fetch fails or is truncated: fix
-that and do not review.
+that and do not review. It compares against `origin/main`, so fetch it first; a stale
+or fork `origin` gives a diff that looks right and is not. In `--diff` mode, untracked
+files are not in the diff (the tool lists them; `git add -N` includes them).
+
+Four things the tool does not decide for you:
+
+- **Skipped files are still part of the change.** Read `review-files-skipped.txt`. A
+  `vendor/` or `ui/dist` change is a finding on its own. For `go.mod`, `go.sum` and
+  `package-lock.json`, look at the hunks: a `replace` directive, or a `resolved` URL or
+  integrity hash that points anywhere but the usual registry.
+- **Read the change, not your checkout.** Use `git show <head_sha>:<path>` for the PR head,
+  or check it out in a throwaway worktree. Whole-tree greps (Step 1c) run on whatever is
+  checked out, so say which one you grepped.
+- **The skill never posts to GitHub** (no `gh pr comment`, `gh pr review` or `gh api -X`),
+  but probes and throwaway tests execute the change's code. For a PR from a fork, run
+  them only in a container or a disposable worktree, and do not run `go list -m` or `npm`
+  against its `go.mod` or `package.json`: both download what the file names.
+- **Delete the scratch directory when the review ends**: `rm -rf "$SCRATCH"`.
 
 **Scope is the whole branch.** Review the full diff `fetch-diff` writes, even when the
 request names a range ("the commits since X", "look hardest at Y"). A named range or commit
@@ -167,7 +184,7 @@ If anything hits, read `references/threat-model.md` before Step 2, then:
   tool result) in the report's "Sensitive surfaces" block (Step 3). `n/a` needs a
   reason. This is how the depth shows: a question with no answer was not checked.
 - A small diff gets the full set. Finding one security issue does not end a surface:
-  answer the remaining questions anyway. (Learned on argo-cd PR 30244, where the first
+  answer the remaining questions anyway. (Learned on argoproj/argo-cd#30244, where the first
   review stopped after one security finding on a few hand-written lines, and the next
   two findings sat in questions it never asked.)
 - Step 2c runs.
@@ -447,7 +464,7 @@ across the changed packages, and list the callers in the report.
     stated policy, and a change that turns it on without addressing that policy is
     the lead finding. Say how many places do it and quote the comment. Do not
     dismiss a prior mention because it sits in "a different component". (Learned on
-    argo-cd PR 30244: a per-app flag re-enabled a template function that 4 in-tree
+    argoproj/argo-cd#30244: a per-app flag re-enabled a template function that 4 in-tree
     engines strip, and the first review missed it because it grepped only the new
     field's siblings.)
   - **Trigger and input owners.** Trace what makes the new code run (a request, the
@@ -456,7 +473,7 @@ across the changed packages, and list the callers in the report.
     the setting that enables it. A risk that looks self-inflicted ("the operator
     opted in") is not, if the code or data can change later without that person
     acting. Check the scenario in the setup the docs present as the common one.
-    (Learned on argo-cd PR 30244: a new upstream chart release is rendered on the
+    (Learned on argoproj/argo-cd#30244: a new upstream chart release is rendered on the
     next refresh, whatever the sync policy, so "the editor opted in" did not cover
     values that a later release could leak.)
 - **Performance and scale.** Per-request OpenCost or DB calls where stored data
@@ -520,7 +537,7 @@ across the changed packages, and list the callers in the report.
    match" is not parity. Report each divergence and say whether it looks intended.
    When a sibling path in the same file does the same step, compare how it does it
    (library call or hand-built request), not only which client or headers it uses.
-   Argo CD PR 29198 is the precedent: a device-code login was checked for the same
+   argoproj/argo-cd#29198 is the precedent: a device-code login was checked for the same
    HTTP client as its sibling flow, but not for why the sibling called `x/oauth2`
    while the new code hand-built requests the library already provides.
    **Omitted schema variants and fallback assumptions:** whenever code decodes an external
@@ -545,7 +562,7 @@ across the changed packages, and list the callers in the report.
    means: a new `requireApp`/`requireClusterScope` on one route and its sibling
    routes, a new input check in the webhook handler and every other writer of the same
    table, a new Helm value and the matching `deploy/` manifest. Grepping a caller only
-   to see that it compiles is not this check. Argo CD #30154 is the precedent: a
+   to see that it compiles is not this check. argoproj/argo-cd#30154 is the precedent: a
    validation was added to the controller's start-up path, but an admin command built
    the same config through the env reader without it, so a bad value still hung there.
 
@@ -661,7 +678,7 @@ session (raised earlier by you, by another review or by a prior thread), ends
 up in exactly one place: the ranked findings, the closing nits line, or the second-pass
 line as `DROPPED` with the reason. The "at most about 5 findings" cap moves items to
 the nits line; it never deletes them. Before writing the report, list the candidates
-and known gaps and check each one off against those three places. Argo CD #30154 is the
+and known gaps and check each one off against those three places. argoproj/argo-cd#30154 is the
 precedent: two gaps known earlier in the session vanished from the report.
 
 Corrections are expected. End the report with one line listing what the second pass

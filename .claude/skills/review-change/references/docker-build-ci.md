@@ -1,15 +1,15 @@
 # Docker, Makefile, CI, release (Dockerfile, ui/Dockerfile, Makefile, .github/**, scripts/)
 
 ## Dockerfile
-- Builder is `golang:1.25-alpine` on `$BUILDPLATFORM` with `GOOS/GOARCH` from `TARGETOS/TARGETARCH`: cross-compile, no emulation. Flag anything that makes the build need the target arch (CGO, `RUN` of the built binary in the builder).
+- Builder is `golang:<go.mod version>-alpine` on `$BUILDPLATFORM` with `GOOS/GOARCH` from `TARGETOS/TARGETARCH`: cross-compile, no emulation. Flag anything that makes the build need the target arch (CGO, `RUN` of the built binary in the builder).
 - `go.mod` is copied and downloaded before `COPY . .` for layer caching; keep that order. `vendor/` is not tracked, so a `-mod=vendor` flag would break the build.
 - Runtime stage runs as uid 1000 (`USER 1000`), copies only the binary. Flag `USER root`, a package added to the final image without need, a `latest` tag, a build secret in an `ARG`/`ENV`, or `COPY . .` into the final stage.
 - `HEALTHCHECK` uses `curl` on `/health`: if `curl` is removed from `apk add`, or the port changes, the check breaks. The Kubernetes probes are separate and live in the chart.
-- `.hadolint.yaml` ignores must not grow without a reason. Base tags (`alpine:3.22`, `golang:1.25`) move with `go.mod`'s Go version.
+- `.hadolint.yaml` ignores must not grow without a reason. Base tags (the `alpine` and `golang` tags) move with `go.mod`'s Go version.
 - UI image (`ui/Dockerfile`) serves `index.js` to the init container the post-install hook injects into `argocd-server`: a changed path or port there breaks the extension install.
 
 ## Makefile and scripts
-- `make lint` aggregates `lint-go lint-ui lint-helm lint-prometheus lint-actions lint-manifests lint-dockerfile lint-shell lint-mock`. A new check that is not wired into `lint` and CI is not running. A removed one is a finding.
+- `make lint` aggregates `lint-go lint-ui lint-helm lint-prometheus lint-actions lint-manifests lint-dockerfile lint-shell lint-mock lint-notifications`. A new check that is not wired into `lint` and CI is not running. A removed one is a finding.
 - Shell: `set -euo pipefail`, quoted expansions, no `curl | sh`, no secrets in `echo`.
 - `go.mod`/`go.sum` move together; a major bump of `chi`, `lib/pq`, `golang-migrate`, `client-go` needs the change that adapts to it. Dependabot PRs are in the same shape as any other: read the diff, check the changelog of the dependency for breaking changes, and check `typescript`, `webpack` and `webpack-cli` bumps against the React-16-via-`window.React` setup.
 

@@ -14,12 +14,12 @@ The same thing is deployed two ways: the Helm chart (`helm/`) and raw manifests 
 
 ## Workload hardening
 - `deploy/deployment.yaml` has `runAsNonRoot`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, capabilities dropped. A new container, init container or hook Job in either place without the same is a finding. The Helm deployment template should match.
-- The hook injects an init container with `busybox:latest`: an unpinned tag; flag it if the diff touches or copies it.
+- The hook injects an init container from `postInstallHook.extensionInitImage` (pinned to a version tag in `helm/values.yaml`); flag any change that makes it an unpinned tag such as `latest`.
 - Resource requests/limits, probes (`/health`, `/ready`), `Recreate` for the exporter (1 replica), `maxSurge` and replica count for the API, HPA bounds.
 
 ## Values and docs
 - A new value is documented in `docs/configuration.md` / `helm/README.md`, set in `values.yaml`, and sensible in `values-minimal.yaml`, `values-production.yaml` and `values-local.yaml`. A renamed or removed value is a breaking change.
-- New environment variable: parsed in `pkg/config`, listed in `.env.example`, in `docs/configuration.md#environment-variables`, wired in **both** the Helm deployment and `deploy/`, with a default that matches the code.
+- New environment variable: parsed in `pkg/config`, listed in `.env.example`, in `docs/configuration.md#running-without-helm`, wired in **both** the Helm deployment and `deploy/`, with a default that matches the code.
 - `helm lint ./helm --set postgres.auth.password=ci-test` and the CI template checks must pass; templates need `{{- if }}` guards for optional features, `quote` on string values, no unquoted values that YAML would coerce.
 - Chart version / `appVersion` / image tags move together on a release change.
 

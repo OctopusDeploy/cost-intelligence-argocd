@@ -15,14 +15,18 @@ set -euo pipefail
 OUT=""; MODE="diff"; ARG=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --out) OUT="$2"; shift 2 ;;
-    --branch) MODE="branch"; ARG="$2"; shift 2 ;;
+    --out) [ $# -ge 2 ] || { echo "fetch-diff: --out needs a directory" >&2; exit 2; }; OUT="$2"; shift 2 ;;
+    --branch) MODE="branch"; ARG="${2:-}"; [ -n "$ARG" ] || { echo "fetch-diff: --branch needs a name" >&2; exit 2; }; shift 2 ;;
     --diff) MODE="diff"; shift ;;
     *) MODE="pr"; ARG="$1"; shift ;;
   esac
 done
 [ -n "$OUT" ] || { echo "fetch-diff: --out DIR is required" >&2; exit 2; }
 mkdir -p "$OUT"
+if [ "$MODE" != "pr" ]; then
+  git rev-parse --verify -q origin/main >/dev/null ||
+    { echo "fetch-diff: no origin/main ref; run 'git fetch origin main' first" >&2; exit 2; }
+fi
 
 RAW="$OUT/review-raw.diff"
 case "$MODE" in
@@ -31,20 +35,43 @@ case "$MODE" in
     gh pr view "$ARG" --json number,title,body,author,headRefOid,baseRefName,state,files > "$OUT/review-pr.json"
     ;;
   branch) git diff "origin/main...$ARG" > "$RAW" ;;
-  diff)   git diff origin/main...HEAD > "$RAW"; git diff HEAD >> "$RAW" ;;
+  diff)   git diff origin/main...HEAD > "$RAW"; git diff HEAD >> "$RAW"
+          if [ -n "$(git ls-files -o --exclude-standard)" ]; then
+            echo "fetch-diff: untracked files are NOT in this diff (git add -N them to include):" >&2
+            git ls-files -o --exclude-standard >&2
+          fi ;;
 esac
 [ -s "$RAW" ] || { echo "fetch-diff: empty diff" >&2; exit 1; }
+# GitHub marks a diff it cut short with a line that starts with this text; a diff line
+# never does (it starts with +, - or a space), so reviewing this file does not trip it
+if grep -q '^diff too large' "$RAW" 2>/dev/null; then
+  echo "fetch-diff: diff truncated by GitHub; review per file with 'gh pr diff' + git" >&2
+  exit 3
+fi
 
 python3 - "$RAW" "$OUT" <<'EOF'
 import re, sys
 raw, out = sys.argv[1], sys.argv[2]
+def diff_path(chunk):
+    """The new path of one file's diff. Never split the header on spaces: a name such as
+    'pkg b/vendor/x.go' would be read as a vendor file and hidden from the review."""
+    head = chunk.split('\n', 1)[0]
+    for rx in (r'(?m)^\+\+\+ b/(.+?)\t?$', r'(?m)^--- a/(.+?)\t?$', r'(?m)^rename to (.+)$'):
+        m = re.search(rx, chunk)
+        if m:
+            return m.group(1)
+    rest = head[len('diff --git '):]          # same name on both sides: a/P b/P
+    n = (len(rest) - 5) // 2
+    if (len(rest) - 5) % 2 == 0 and rest == 'a/' + rest[2:2 + n] + ' b/' + rest[2:2 + n]:
+        return rest[2:2 + n]
+    sys.exit('fetch-diff: cannot read the file name from: ' + head)
+
 skip = re.compile(r'^(vendor/|ui/dist/|go\.sum$|ui/package-lock\.json$)|(^|/)package-lock\.json$')
 files, skipped, keep, cur_keep = [], [], [], True
 for chunk in re.split(r'(?m)^(?=diff --git )', open(raw).read()):
     if not chunk.startswith('diff --git '):
         continue
-    m = re.match(r'diff --git a/(\S+) b/(\S+)', chunk)
-    path = m.group(2)
+    path = diff_path(chunk)
     if skip.search(path):
         skipped.append(path)
     else:
@@ -68,11 +95,5 @@ plan = {
 open(f'{out}/review-plan.txt', 'w').write(''.join(f'{k}={v}\n' for k, v in plan.items()))
 EOF
 
-# GitHub marks a diff it cut short with a line that starts with this text; a diff line
-# never does (it starts with +, - or a space), so reviewing this file does not trip it
-if grep -q '^diff too large' "$RAW" 2>/dev/null; then
-  echo "fetch-diff: diff truncated by GitHub; review per file with 'gh pr diff' + git" >&2
-  exit 3
-fi
 echo "ok: $(wc -l < "$OUT/review-files-source.txt" | tr -d ' ') files, $(wc -l < "$OUT/review-source.diff" | tr -d ' ') diff lines"
 cat "$OUT/review-plan.txt"

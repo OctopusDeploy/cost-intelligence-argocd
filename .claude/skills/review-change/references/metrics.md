@@ -1,13 +1,13 @@
 # Metrics checklist (Prometheus, OpenTelemetry)
 
-The service exports metrics with `prometheus/client_golang` (v1.24.1) on its own registries (`cmd/main.go`: one in `runAPI`, one in `runExporter`). OpenTelemetry is indirect only: no package imports `go.opentelemetry.io/otel/sdk/metric` (checked 2026-10-09 at e903847; re-check with `grep -rl 'otel/sdk/metric' --include='*.go' .`). Apply OTel guidance to naming and instrument choice, not to wiring.
+The service exports metrics with `prometheus/client_golang` (version in `go.mod`) on its own registries (`cmd/main.go`: one in `runAPI`, one in `runExporter`). OpenTelemetry is indirect only: no package imports `go.opentelemetry.io/otel/sdk/metric` (checked 2026-10-09 at e903847; re-check with `grep -rl 'otel/sdk/metric' --include='*.go' .`). Apply OTel guidance to naming and instrument choice, not to wiring.
 
 Sources: Prometheus [naming](https://prometheus.io/docs/practices/naming/) and [instrumentation](https://prometheus.io/docs/practices/instrumentation/) practices. Quote them only after re-reading the page.
 
 Cost-correctness rules for exported values (measured cost per hour, by `resource`, no total, no projections) live in `go-backend.md`; rule files and promtool tests in `deploy-helm.md`. This file covers the metric contract.
 
 ## Naming
-- Every name starts with `telemetry.Namespace` (`argocd_cost_intelligence`, `pkg/telemetry/telemetry.go`), set through the `Namespace:` opt or `telemetry.Namespace+"_..."` in a `Desc`. A hard-coded prefix string is a finding.
+- Every name starts with `telemetry.Namespace` (the constant in `pkg/telemetry/telemetry.go`; read it there, do not copy a prefix from this file), set through the `Namespace:` opt or `telemetry.Namespace+"_..."` in a `Desc`. A hard-coded prefix string is a finding.
 - Base units with a plural suffix (`_seconds`, `_bytes`); timestamps are `_timestamp_seconds`. Money has no Prometheus base unit: cost metrics carry no currency suffix and say "in OpenCost's currency" in `Help`. Keep it that way.
 - `_total` only on counters, never on a gauge. `_info` only on a constant-1 join metric (`application_workload_info`).
 - No parameter values in a new name (`_24h`, `_5m`). Existing `_hourly_cost` names stay (rule 7); a new rate follows them rather than inventing a second style.

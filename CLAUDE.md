@@ -111,7 +111,7 @@ golangci-lint v2 (`.golangci.yaml`), formatting with `gofumpt` + `goimports` (`g
 
 Read [Writing tests](CONTRIBUTING.md#writing-tests) before writing a Go or UI test (jsdom limits, fake timers, stubbing widths).
 
-Before pushing, review the change with the `review-change` skill (`.claude/skills/review-change`): checklists per area plus scenario checks. It posts nothing.
+Before pushing, review the change with the `review-change` skill (`.claude/skills/review-change`): checklists per area plus scenario checks. It posts nothing to GitHub; its probes run the change's code, so use a container or throwaway worktree for a fork PR.
 
 ## UI plugin
 

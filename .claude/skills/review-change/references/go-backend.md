@@ -40,7 +40,7 @@ Read the file at HEAD before reporting on it. Paths and rules verified against C
 ## Conventions the linter does not catch
 - Imports: `github.com/golang-jwt/jwt/v5`, `dario.cat/mergo`, stdlib `errors`. Kubernetes aliases `appsv1`, `corev1`, `rbacv1`, `apierrors`, `metav1`, `stderrors` are enforced by `importas`.
 - `vendor/` is **not** tracked; a diff that adds it, or a `go.mod` change with no `go.sum` change, is wrong.
-- Minimum Go version is `go.mod`'s `go 1.25.0` and the Dockerfile's `golang:1.25`; they move together.
+- Minimum Go version is `go.mod`'s `go` line and the Dockerfile's `golang` tag; they move together.
 - `unparam` is off in tests only. Long parameter lists in production code get a struct.
 
 ## Go design and anti-patterns (only what `.golangci.yaml` does not enforce)
