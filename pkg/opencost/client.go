@@ -550,10 +550,13 @@ const MinMeasuredPeriod = 5 * time.Minute
 // window: pods that came and went, such as the jobs an Airflow worker launches, say nothing about
 // how long their application has existed, and projecting their seconds of life onto a month would
 // price them as if they ran for it. That holds while one of them happens to be running now: the span
-// from the first job to the present is then an hour or two, not the application's age. Only when every
-// pod is still running does the earliest start date a young application.
+// from the first job to the present is then an hour or two, not the application's age. An always-on
+// workload does date its application, so when every pod that ended belongs to one (a rollout) and one
+// began inside the window, the period starts there. A job or bare pod that ended keeps the whole
+// window, even beside a young Deployment: the pods share one period and the job would be priced as
+// a month of runs. Otherwise only when every pod is still running does the earliest start date a young application.
 func measuredPeriod(resp AllocationResponse) (start, end time.Time) {
-	ended := false
+	ended, endedOther := false, false
 	for _, allocations := range resp.Data {
 		for key, alloc := range allocations {
 			if isVirtualAllocation(key) || isUnmountedVolumes(alloc) {
@@ -567,13 +570,68 @@ func measuredPeriod(resp AllocationResponse) (start, end time.Time) {
 			}
 			if !resp.windowEnd.IsZero() && !alloc.End.IsZero() && !alloc.End.After(resp.windowEnd.Add(-MinMeasuredPeriod)) {
 				ended = true
+				endedOther = endedOther || !models.IsAlwaysOnKind(alloc.Properties.ControllerKind)
 			}
 		}
 	}
 	if !start.IsZero() && ended && !resp.windowStart.IsZero() && resp.windowEnd.After(resp.windowStart) {
+		// An always-on workload, unlike a job or a bare pod, exists as long as its application: when
+		// its pods began inside the window the application is that young, however many pods came and
+		// went since (a rollout), and the whole window would project it too low by that factor.
+		// A pod still running that began before it is older than that: its cost covers more of the
+		// window, so the period must too.
+		first := firstAlwaysOnStart(resp)
+		if endedOther {
+			// A job or bare pod that came and went is projected from the whole window; a shorter
+			// period would price it as if it had run for a month. Pods share one period, so the
+			// whole window stays whenever one of them ended.
+			first = time.Time{}
+		}
+		if running := earliestRunningStart(resp); !running.IsZero() && running.Before(first) {
+			first = running
+		}
+		if first.After(resp.windowStart) && resp.windowEnd.Sub(first) >= MinMeasuredPeriod {
+			return first, resp.windowEnd
+		}
 		return resp.windowStart, resp.windowEnd
 	}
 	return start, end
+}
+
+// firstAlwaysOnStart returns when the earliest pod of an always-on workload (a Deployment,
+// StatefulSet, ...) in resp began, or the zero time when there is none.
+func firstAlwaysOnStart(resp AllocationResponse) time.Time {
+	var first time.Time
+	for _, allocations := range resp.Data {
+		for key, alloc := range allocations {
+			if isVirtualAllocation(key) || isUnmountedVolumes(alloc) || alloc.Start.IsZero() ||
+				!models.IsAlwaysOnKind(alloc.Properties.ControllerKind) {
+				continue
+			}
+			if first.IsZero() || alloc.Start.Before(first) {
+				first = alloc.Start
+			}
+		}
+	}
+	return first
+}
+
+// earliestRunningStart returns when the earliest pod still running at the end of resp's window
+// began, or the zero time when there is none.
+func earliestRunningStart(resp AllocationResponse) time.Time {
+	var first time.Time
+	for _, allocations := range resp.Data {
+		for key, alloc := range allocations {
+			if isVirtualAllocation(key) || isUnmountedVolumes(alloc) || alloc.Start.IsZero() ||
+				alloc.End.Before(resp.windowEnd.Add(-MinMeasuredPeriod)) {
+				continue
+			}
+			if first.IsZero() || alloc.Start.Before(first) {
+				first = alloc.Start
+			}
+		}
+	}
+	return first
 }
 
 // last24h returns the 24 hours up to now, the period every point-in-time query covers.

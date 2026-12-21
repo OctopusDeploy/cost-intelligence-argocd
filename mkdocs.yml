@@ -48,6 +48,9 @@ nav:
   - Install when Git manages Argo CD: gitops-install.md
   - Configuration: configuration.md
   - Operations: operations.md
+  - Upgrading:
+    - Overview: upgrading/overview.md
+    - v0.2 to 0.3: upgrading/0.2-0.3.md
   - Prometheus metrics: metrics.md
   - Cost of a pull request: pr-cost.md
 - Contributing:
