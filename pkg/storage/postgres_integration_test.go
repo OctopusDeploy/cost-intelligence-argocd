@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"strings"
@@ -1322,4 +1323,86 @@ VALUES ('new', 'api', 'argocd', '2026-10-02 10:00:00', '2026-10-02 10:00:00', 1,
 	var count int
 	require.NoError(t, db.QueryRowContext(context.Background(), "SELECT count(*) FROM cost_actuals").Scan(&count))
 	assert.Equal(t, 2, count, "down keeps every record")
+}
+
+// ---- Starting on a database a newer release migrated ----
+
+func schemaVersion(t *testing.T, db *sql.DB) (version uint, dirty bool) {
+	t.Helper()
+	require.NoError(t, db.QueryRowContext(context.Background(),
+		"SELECT version, dirty FROM schema_migrations").Scan(&version, &dirty))
+	return version, dirty
+}
+
+func TestRunMigrations_EmptyDatabase_AppliesEverything(t *testing.T) {
+	db, _ := newDatabaseAt(t, 0)
+
+	require.NoError(t, runMigrations(db))
+
+	version, dirty := schemaVersion(t, db)
+	assert.Equal(t, mustLatestMigrationVersion(t), version)
+	assert.False(t, dirty)
+}
+
+func TestRunMigrations_AtLatest_IsANoOp(t *testing.T) {
+	db, _ := newDatabaseAt(t, 0)
+	require.NoError(t, runMigrations(db))
+
+	require.NoError(t, runMigrations(db))
+
+	version, _ := schemaVersion(t, db)
+	assert.Equal(t, mustLatestMigrationVersion(t), version)
+}
+
+func TestRunMigrations_AheadOfThisBinary_StartsAndLeavesSchemaAlone(t *testing.T) {
+	db, m := newDatabaseAt(t, 0)
+	require.NoError(t, runMigrations(db))
+	ahead := mustLatestMigrationVersion(t) + 1
+	require.NoError(t, m.Force(int(ahead)))
+
+	var logged strings.Builder
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	require.NoError(t, runMigrations(db))
+
+	version, dirty := schemaVersion(t, db)
+	assert.Equal(t, ahead, version, "a newer release's version must not be rewritten")
+	assert.False(t, dirty)
+	assert.Contains(t, logged.String(), "newer release")
+}
+
+func TestRunMigrations_DirtyAndAhead_StillFails(t *testing.T) {
+	db, m := newDatabaseAt(t, 0)
+	require.NoError(t, runMigrations(db))
+	require.NoError(t, m.Force(int(mustLatestMigrationVersion(t))+1))
+	exec(t, db, "UPDATE schema_migrations SET dirty = true")
+
+	err := runMigrations(db)
+
+	require.Error(t, err, "a half-applied migration must not be hidden")
+	assert.Contains(t, err.Error(), "dirty")
+}
+
+func mustLatestMigrationVersion(t *testing.T) uint {
+	t.Helper()
+	v, err := latestMigrationVersion()
+	require.NoError(t, err)
+	return v
+}
+
+func TestMigration012And011_Down_ReturnToTheVersion10Schema(t *testing.T) {
+	db, m := newDatabaseAt(t, 12)
+
+	require.NoError(t, m.Migrate(10))
+
+	version, dirty := schemaVersion(t, db)
+	assert.Equal(t, uint(10), version)
+	assert.False(t, dirty)
+	for _, c := range []struct{ table, column string }{{"cost_actuals", "cluster"}, {"cost_daily", "coverage_hours"}} {
+		var n int
+		require.NoError(t, db.QueryRowContext(context.Background(),
+			"SELECT count(*) FROM information_schema.columns WHERE table_name = $1 AND column_name = $2", c.table, c.column).Scan(&n))
+		assert.Zero(t, n, "%s.%s is dropped", c.table, c.column)
+	}
 }

@@ -5,6 +5,9 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"log"
+	"strconv"
+	"strings"
 
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/golang-migrate/migrate/v4/database/postgres"
@@ -22,11 +25,67 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
+	ahead, err := aheadOfBinary(m)
+	if err != nil {
+		return err
+	}
+	if ahead {
+		return nil
+	}
+
 	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		return fmt.Errorf("applying migrations: %w", err)
 	}
 
 	return nil
+}
+
+// aheadOfBinary reports whether a newer release migrated the database past every migration this binary
+// knows. golang-migrate fails on that ("no migration found for version N"), which would stop a rolled-back
+// release from starting. Releases keep migrations additive for one release, so the older code still works
+// on the newer schema; the schema is left alone. A dirty database stays an error: a half-applied
+// migration is never hidden.
+func aheadOfBinary(m *migrate.Migrate) (bool, error) {
+	version, dirty, err := m.Version()
+	if errors.Is(err, migrate.ErrNilVersion) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("reading schema version: %w", err)
+	}
+	if dirty {
+		return false, fmt.Errorf("database is dirty at schema version %d: a migration did not finish, fix it by hand before starting", version)
+	}
+	latest, err := latestMigrationVersion()
+	if err != nil {
+		return false, err
+	}
+	if version <= latest {
+		return false, nil
+	}
+	log.Printf("Database schema is at version %d, newer than the %d this release knows: a newer release migrated it. Starting without migrating; roll forward to that release to use its features.", version, latest)
+	return true, nil
+}
+
+// latestMigrationVersion is the highest migration number embedded in the binary.
+func latestMigrationVersion() (uint, error) {
+	entries, err := migrationsFS.ReadDir("migrations")
+	if err != nil {
+		return 0, fmt.Errorf("reading embedded migrations: %w", err)
+	}
+	var latest uint64
+	for _, e := range entries {
+		prefix, _, ok := strings.Cut(e.Name(), "_")
+		if !ok {
+			continue
+		}
+		n, err := strconv.ParseUint(prefix, 10, 32)
+		if err != nil {
+			return 0, fmt.Errorf("migration %q has no numeric prefix: %w", e.Name(), err)
+		}
+		latest = max(latest, n)
+	}
+	return uint(latest), nil
 }
 
 // newMigrator returns a migrator over the migrations embedded in the binary.

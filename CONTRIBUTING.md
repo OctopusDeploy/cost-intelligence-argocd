@@ -26,6 +26,7 @@ By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). 
 
 - **Costs.** Never multiply an OpenCost cost by a fixed 30, and never mix namespace-scoped and application-scoped figures in one comparison.
 - **Authorization.** App routes look data up by the `AppRef` from the request context, not by the URL. New routes must go in the group matching their scope.
+- **Migrations.** A migration stays additive for one release: new columns are nullable or have a default, and nothing the previous release reads or writes is dropped, renamed or retyped. The previous release must still run on the new schema, because an upgrade can be rolled back. Remove or rename in a later release, once the one that stopped using it is no longer supported.
 - **UI.** The plugin runs on the React that Argo CD provides (16.14 on Argo CD 3.4), so use only APIs React 16.14 has. Take colours from the theme tokens, never hardcode them.
 
 ### Writing tests
