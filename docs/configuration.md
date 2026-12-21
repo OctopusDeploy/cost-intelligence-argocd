@@ -218,7 +218,7 @@ The chart sets these variables from its values, so you only need them when you r
 | `DB_PASSWORD` | required | Database password. |
 | `DB_NAME` | `cost_intelligence` | Database name. |
 | `DB_SSL_MODE` | `disable` | PostgreSQL SSL mode: `disable`, `require` or `verify-full`. |
-| `DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS` | `25` / `5` | Connection pool size of each process. |
+| `DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS` | `25` / `5` | Connection pool size of each process. Keep the maximum at 2 or more: the schema migration holds two connections while it runs. |
 | `OPENCOST_BASE_URL` | `http://opencost:9003` | OpenCost API endpoint, `http` or `https`. The chart's default is `http://opencost.opencost:9003`. |
 | `OPENCOST_TIMEOUT` | `10s` | How long to wait for each OpenCost request. |
 | `COST_PROVIDER` | `opencost` | `opencost` or `kubecost`. Kubecost support is experimental; features Kubecost has no equivalent for show as unavailable. |

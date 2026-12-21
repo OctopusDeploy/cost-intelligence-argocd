@@ -1430,8 +1430,9 @@ func TestRunMigrations_WaitsForAReplicaThatIsMigrating(t *testing.T) {
 	require.NoError(t, err)
 	exec(t, other, "UPDATE schema_migrations SET dirty = true")
 
+	waiting := openDatabase(t, dsn)
 	started := make(chan error, 1)
-	go func() { started <- runMigrations(context.Background(), openDatabase(t, dsn)) }()
+	go func() { started <- runMigrations(context.Background(), waiting) }()
 
 	select {
 	case err := <-started:
