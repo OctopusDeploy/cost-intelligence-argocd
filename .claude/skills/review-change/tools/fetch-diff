@@ -29,16 +29,18 @@ if [ "$MODE" != "pr" ]; then
 fi
 
 RAW="$OUT/review-raw.diff"
+# a user's color.ui=always or core.quotepath would change the headers the parser reads
+gd() { local sub=$1; shift; git -c color.ui=never -c core.quotepath=off "$sub" --no-color "$@"; }
 case "$MODE" in
   pr)
-    gh pr diff "$ARG" > "$RAW"
+    gh pr diff --color=never "$ARG" > "$RAW"
     gh pr view "$ARG" --json number,title,body,author,headRefOid,baseRefName,state,files > "$OUT/review-pr.json"
     ;;
-  branch) git diff "origin/main...$ARG" > "$RAW" ;;
-  diff)   git diff origin/main...HEAD > "$RAW"; git diff HEAD >> "$RAW"
+  branch) gd diff "origin/main...$ARG" > "$RAW" ;;
+  diff)   gd diff origin/main...HEAD > "$RAW"; gd diff HEAD >> "$RAW"
           # new files not yet added: include them as additions, without touching the index
           while IFS= read -r -d '' f; do
-            git diff --no-index -- /dev/null "$f" >> "$RAW" || true
+            gd diff --no-index -- /dev/null "$f" >> "$RAW" || true
             echo "fetch-diff: included untracked file: $f" >&2
           done < <(git ls-files -z -o --exclude-standard) ;;
 esac
@@ -53,18 +55,40 @@ fi
 python3 - "$RAW" "$OUT" <<'EOF'
 import re, sys
 raw, out = sys.argv[1], sys.argv[2]
+def unquote(tok):
+    """Git writes a name with a tab, quote, backslash or (without core.quotepath=off) a
+    non-ASCII byte as a C-quoted string with octal escapes."""
+    if not (len(tok) >= 2 and tok[0] == '"' and tok[-1] == '"'):
+        return tok
+    esc = {'n': 10, 't': 9, 'r': 13, 'a': 7, 'b': 8, 'f': 12, 'v': 11, '"': 34, '\\': 92}
+    body, out, i = tok[1:-1], bytearray(), 0
+    while i < len(body):
+        c = body[i]
+        if c != '\\':
+            out += c.encode(); i += 1
+        elif body[i + 1] in '0123':
+            out.append(int(body[i + 1:i + 4], 8)); i += 4
+        else:
+            out.append(esc.get(body[i + 1], ord(body[i + 1]))); i += 2
+    return out.decode('utf-8', 'surrogateescape')
+
 def diff_path(chunk):
     """The new path of one file's diff. Never split the header on spaces: a name such as
     'pkg b/vendor/x.go' would be read as a vendor file and hidden from the review."""
     head = chunk.split('\n', 1)[0]
-    for rx in (r'(?m)^\+\+\+ b/(.+?)\t?$', r'(?m)^--- a/(.+?)\t?$', r'(?m)^rename to (.+)$'):
+    for rx, pre in ((r'(?m)^\+\+\+ (.+?)\t?$', 'b/'), (r'(?m)^--- (.+?)\t?$', 'a/'), (r'(?m)^rename to (.+)$', '')):
         m = re.search(rx, chunk)
-        if m:
-            return m.group(1)
+        if m and m.group(1) != '/dev/null':
+            name = unquote(m.group(1))
+            if name.startswith(pre):
+                return name[len(pre):]
     rest = head[len('diff --git '):]          # same name on both sides: a/P b/P
     n = (len(rest) - 5) // 2
     if (len(rest) - 5) % 2 == 0 and rest == 'a/' + rest[2:2 + n] + ' b/' + rest[2:2 + n]:
         return rest[2:2 + n]
+    m = re.match(r'^("a/(?:[^"\\]|\\.)*") ("b/(?:[^"\\]|\\.)*")$', rest)   # both names quoted
+    if m:
+        return unquote(m.group(2))[2:]
     sys.exit('fetch-diff: cannot read the file name from: ' + head)
 
 skip = re.compile(r'^(vendor/|ui/dist/|go\.sum$|ui/package-lock\.json$)|(^|/)package-lock\.json$')
