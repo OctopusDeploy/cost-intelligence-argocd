@@ -129,12 +129,21 @@ file is a false report.
 | external-contracts | `action.yml`, `cmd/pr-cost/**`, `pkg/prcost/**`, `pkg/opencost/**`, `pkg/exporter/applications.go`, any new `cmd/<binary>/`, **or** an added line matching the contract check below | `references/external-contracts.md` |
 | metrics | `pkg/telemetry/**`, `pkg/exporter/**`, `docs/metrics.md`, `helm/files/prometheus-rules.yaml`, `helm/templates/servicemonitor.yaml`, `test/prometheus/**`, **or** an added line matching the content check below | `references/metrics.md` |
 
+The content checks below read only code, not prose: instruction and doc text quotes the very
+patterns they search for (this skill's own regexes name `GITHUB_TOKEN` and `api.github.com`).
+Build the code-only diff once and run the checks on it:
+
+```bash
+awk '/^diff --git /{keep = ($0 !~ /\.md( |$)/ && $0 !~ / b\/\.claude\/skills\//)} keep' \
+  "$SCRATCH/review-source.diff" > "$SCRATCH/review-code.diff"
+```
+
 The `metrics` domain also triggers on content, because any handler can add a series.
 Run this once; any output loads the reference. The OTel pattern includes the opening
 quote so an indirect `go.mod`/`go.sum` bump does not match:
 
 ```bash
-grep -nE '^\+.*(prometheus\.(New|MustRegister|Register|Collector)|promauto\.|"go\.opentelemetry\.io/otel/metric|metric\.Meter|GaugeFunc|CounterFunc|telemetry\.Namespace)' "$SCRATCH/review-source.diff" | grep -v '^+++' | head
+grep -nE '^\+.*(prometheus\.(New|MustRegister|Register|Collector)|promauto\.|"go\.opentelemetry\.io/otel/metric|metric\.Meter|GaugeFunc|CounterFunc|telemetry\.Namespace)' "$SCRATCH/review-code.diff" | grep -v '^+++' | head
 ```
 
 The `external-contracts` domain also triggers on content: code anywhere that calls GitHub or
@@ -142,7 +151,7 @@ Argo CD, or decodes Kubernetes, Rollouts or OpenCost objects. Any output loads t
 makes L8 mandatory:
 
 ```bash
-grep -nE '^\+.*(api\.github\.com|GITHUB_[A-Z_]+|/repos/|/pulls/|/issues/|/api/v1/applications|argocd app |"spec"|"metadata"|apiVersion|initContainers|scaleTargetRef|workloadRef|/allocation)' "$SCRATCH/review-source.diff" | grep -v '^+++' | head
+grep -nE '^\+.*(api\.github\.com|GITHUB_[A-Z_]+|/repos/|/pulls/|/issues/|/api/v1/applications|argocd app |"spec"|"metadata"|apiVersion|initContainers|scaleTargetRef|workloadRef|/allocation)' "$SCRATCH/review-code.diff" | grep -v '^+++' | head
 ```
 
 A path that matches no row of the table (a new file at the root, a new top-level folder) is
@@ -151,7 +160,8 @@ nearest domain, never silently under none. #166 put `action.yml` and `Dockerfile
 root, which matched no row, so the GitHub Actions checklist never loaded.
 
 A diff usually hits one or two domains. Docs (`docs/**`, `README.md`,
-`CHANGELOG.md`, `helm/README.md`) are checked through the baseline, not a domain.
+`CHANGELOG.md`, `helm/README.md`) and this skill's own files (`.claude/skills/**`) are checked
+through the baseline, not a domain, and are never "unrouted".
 
 ### Step 1b: Sensitive surfaces (depth does not shrink with diff size)
 
@@ -172,7 +182,7 @@ C7 UI plugin|^ui/src/
 C8 outbound/data sources|^pkg/(opencost|cloudcost|exporter)/
 C9 CI action and public output|^(action\.yml|Dockerfile[^/]*|cmd/[^/]+/main\.go|pkg/prcost/)
 EOF
-grep -niE '^\+.*(Argocd-|Header\.Get|URLParam|Query\(\)\.Get|WEBHOOK_SECRET|Password|Sprintf\(.*(SELECT|INSERT|UPDATE|DELETE)|dangerouslySetInnerHTML|ListenAndServe|verbs:|Authorization|Bearer|GITHUB_TOKEN|_TOKEN|os\.Getenv)' "$SCRATCH/review-source.diff" | grep -v '^+++' | head
+grep -niE '^\+.*(Argocd-|Header\.Get|URLParam|Query\(\)\.Get|WEBHOOK_SECRET|Password|Sprintf\(.*(SELECT|INSERT|UPDATE|DELETE)|dangerouslySetInnerHTML|ListenAndServe|verbs:|Authorization|Bearer|GITHUB_TOKEN|_TOKEN|os\.Getenv)' "$SCRATCH/review-code.diff" | grep -v '^+++' | head
 ```
 
 A path hit names its surface. Content hits name no surface: map each to C1–C9 by hand.
