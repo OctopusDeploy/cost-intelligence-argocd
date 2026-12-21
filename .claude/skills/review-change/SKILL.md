@@ -162,8 +162,10 @@ nearest domain, never silently under none. #166 put `action.yml` and `Dockerfile
 root, which matched no row, so the GitHub Actions checklist never loaded.
 
 A diff usually hits one or two domains. Docs (`docs/**`, `README.md`,
-`CHANGELOG.md`, `helm/README.md`) and this skill's own files (`.claude/skills/**`) are checked
-through the baseline, not a domain, and are never "unrouted".
+`CHANGELOG.md`, `helm/README.md`), the repo guidance (`CLAUDE.md`, `CONTRIBUTING.md`), this
+skill's own files (`.claude/skills/**`) and the ignore files (`.gitignore`, `.dockerignore`) are
+checked through the baseline, not a domain, and are never "unrouted". A change to an ignore file
+is still read for what it now hides from git or the image build.
 
 ### Step 1b: Sensitive surfaces (depth does not shrink with diff size)
 
