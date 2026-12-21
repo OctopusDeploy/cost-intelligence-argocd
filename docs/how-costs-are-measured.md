@@ -15,10 +15,6 @@ After each successful sync, the service asks OpenCost what the application cost 
 
 An application shows no costs until its first measurement.
 
-### In Argo CD's status panel
-
-The application's monthly cost also shows in the status panel of the application page, next to Sync Status and Last Sync. It is the tab's Monthly cost: the Kubernetes cost plus the cloud estimate. The idle part of the CPU and memory requests is already inside the Kubernetes cost, so it is shown as detail ("incl. $X idle") and never added. The item is hidden for an application deploying to a cluster that is not measured and until the first measurement.
-
 ### The application's own cost
 
 Figures cover only the pods of the workloads Argo CD manages for the application. A CronJob's Jobs and a Rollout's ReplicaSets count under their parent. Other workloads in the same namespace are left out, so applications that share a namespace each see their own cost.

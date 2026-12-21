@@ -346,6 +346,8 @@ Keep your settings in a values file and pass it with `-f` every time. `--reuse-v
 
 The hook runs again on every upgrade. That keeps Argo CD's configuration in step with the chart (including the webhook token) and restarts `argocd-server`.
 
+For the changes in each release that need action on your side, see the [upgrading notes](upgrading/overview.md).
+
 ### Upgrade from 0.1.0
 
 Version 0.1.0 used the name `argocd-cost-intelligence`, and its namespace was `argocd-cost-intel`. Keep both when you upgrade an install from that version: the PostgreSQL data stays in the old namespace, and Kubernetes does not allow the labels that select the existing pods to change.
