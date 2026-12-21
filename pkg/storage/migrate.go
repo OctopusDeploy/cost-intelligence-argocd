@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
 	"embed"
 	"errors"
@@ -17,9 +18,22 @@ import (
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
+// migrationLockName is the advisory lock replicas hold while they check the schema version and migrate.
+// golang-migrate takes its own lock only inside Up, so without this one a replica reading the version
+// could see another replica's migration half done (dirty), or a newer replica could move the schema
+// between the read and Up.
+const migrationLockName = "migrations"
+
 // runMigrations applies all pending up-migrations embedded in the binary.
-// It is idempotent — re-running on an already-migrated database is a no-op.
-func runMigrations(db *sql.DB) error {
+// It is idempotent — re-running on an already-migrated database is a no-op. Replicas starting together
+// take turns: each one checks the version and migrates while holding the migration lock.
+func runMigrations(ctx context.Context, db *sql.DB) error {
+	release, err := acquireLock(ctx, db, migrationLockName)
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	m, err := newMigrator(db)
 	if err != nil {
 		return err

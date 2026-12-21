@@ -98,7 +98,11 @@ const lockClass = 0x636f7374 // "cost"
 // contends for, and returns the function that releases it. The lock lives in a database session of its
 // own, so it is released when the process dies too.
 func (p *PostgresCostStorage) Lock(ctx context.Context, name string) (func(), error) {
-	conn, err := p.db.Conn(ctx)
+	return acquireLock(ctx, p.db, name)
+}
+
+func acquireLock(ctx context.Context, db *sql.DB, name string) (func(), error) {
+	conn, err := db.Conn(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open a session for lock %q: %w", name, err)
 	}
@@ -116,8 +120,8 @@ func closeSession(conn *sql.Conn) {
 	_ = conn.Close()
 }
 
-func (p *PostgresCostStorage) InitializeSchema(_ context.Context) error {
-	if err := runMigrations(p.db); err != nil {
+func (p *PostgresCostStorage) InitializeSchema(ctx context.Context) error {
+	if err := runMigrations(ctx, p.db); err != nil {
 		return fmt.Errorf("failed to run database migrations: %w", err)
 	}
 	return nil

@@ -691,21 +691,7 @@ func TestListCloudEstimates_BeforeTheMigrations(t *testing.T) {
 // connection to it. It lets a test write rows the way an older release did before migrating them.
 func newDatabaseAt(t *testing.T, version uint) (*sql.DB, *migrate.Migrate) {
 	t.Helper()
-	ctx := context.Background()
-
-	name := "migration_" + strings.ToLower(strings.NewReplacer("/", "_", "-", "_").Replace(t.Name()))
-	_, err := testStorage.db.ExecContext(ctx, "CREATE DATABASE "+name)
-	require.NoError(t, err)
-
-	u, err := url.Parse(testDSN)
-	require.NoError(t, err)
-	u.Path = "/" + name
-	db, err := sql.Open("postgres", u.String())
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		_ = db.Close()
-		_, _ = testStorage.db.ExecContext(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
-	})
+	db := openDatabase(t, createDatabase(t))
 
 	m, err := newMigrator(db)
 	require.NoError(t, err)
@@ -713,6 +699,33 @@ func newDatabaseAt(t *testing.T, version uint) (*sql.DB, *migrate.Migrate) {
 		require.NoError(t, m.Migrate(version))
 	}
 	return db, m
+}
+
+// createDatabase makes an empty database for one test and returns its URL.
+func createDatabase(t *testing.T) string {
+	t.Helper()
+	ctx := context.Background()
+
+	name := "migration_" + strings.ToLower(strings.NewReplacer("/", "_", "-", "_").Replace(t.Name()))
+	_, err := testStorage.db.ExecContext(ctx, "CREATE DATABASE "+name)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = testStorage.db.ExecContext(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
+	})
+
+	u, err := url.Parse(testDSN)
+	require.NoError(t, err)
+	u.Path = "/" + name
+	return u.String()
+}
+
+// openDatabase opens its own connection pool, as each replica does.
+func openDatabase(t *testing.T, dsn string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("postgres", dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	return db
 }
 
 func exec(t *testing.T, db *sql.DB, query string) {
@@ -1337,7 +1350,7 @@ func schemaVersion(t *testing.T, db *sql.DB) (version uint, dirty bool) {
 func TestRunMigrations_EmptyDatabase_AppliesEverything(t *testing.T) {
 	db, _ := newDatabaseAt(t, 0)
 
-	require.NoError(t, runMigrations(db))
+	require.NoError(t, runMigrations(context.Background(), db))
 
 	version, dirty := schemaVersion(t, db)
 	assert.Equal(t, mustLatestMigrationVersion(t), version)
@@ -1346,9 +1359,9 @@ func TestRunMigrations_EmptyDatabase_AppliesEverything(t *testing.T) {
 
 func TestRunMigrations_AtLatest_IsANoOp(t *testing.T) {
 	db, _ := newDatabaseAt(t, 0)
-	require.NoError(t, runMigrations(db))
+	require.NoError(t, runMigrations(context.Background(), db))
 
-	require.NoError(t, runMigrations(db))
+	require.NoError(t, runMigrations(context.Background(), db))
 
 	version, _ := schemaVersion(t, db)
 	assert.Equal(t, mustLatestMigrationVersion(t), version)
@@ -1356,7 +1369,7 @@ func TestRunMigrations_AtLatest_IsANoOp(t *testing.T) {
 
 func TestRunMigrations_AheadOfThisBinary_StartsAndLeavesSchemaAlone(t *testing.T) {
 	db, m := newDatabaseAt(t, 0)
-	require.NoError(t, runMigrations(db))
+	require.NoError(t, runMigrations(context.Background(), db))
 	ahead := mustLatestMigrationVersion(t) + 1
 	require.NoError(t, m.Force(int(ahead)))
 
@@ -1364,7 +1377,7 @@ func TestRunMigrations_AheadOfThisBinary_StartsAndLeavesSchemaAlone(t *testing.T
 	log.SetOutput(&logged)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 
-	require.NoError(t, runMigrations(db))
+	require.NoError(t, runMigrations(context.Background(), db))
 
 	version, dirty := schemaVersion(t, db)
 	assert.Equal(t, ahead, version, "a newer release's version must not be rewritten")
@@ -1374,14 +1387,67 @@ func TestRunMigrations_AheadOfThisBinary_StartsAndLeavesSchemaAlone(t *testing.T
 
 func TestRunMigrations_DirtyAndAhead_StillFails(t *testing.T) {
 	db, m := newDatabaseAt(t, 0)
-	require.NoError(t, runMigrations(db))
+	require.NoError(t, runMigrations(context.Background(), db))
 	require.NoError(t, m.Force(int(mustLatestMigrationVersion(t))+1))
 	exec(t, db, "UPDATE schema_migrations SET dirty = true")
 
-	err := runMigrations(db)
+	err := runMigrations(context.Background(), db)
 
 	require.Error(t, err, "a half-applied migration must not be hidden")
 	assert.Contains(t, err.Error(), "dirty")
+}
+
+func TestRunMigrations_ReplicasStartingTogether_AllSucceed(t *testing.T) {
+	dsn := createDatabase(t)
+
+	const replicas = 8
+	dbs := make([]*sql.DB, replicas)
+	for i := range dbs {
+		dbs[i] = openDatabase(t, dsn)
+	}
+	errs := make(chan error, replicas)
+	for _, db := range dbs {
+		go func() { errs <- runMigrations(context.Background(), db) }()
+	}
+	for range replicas {
+		assert.NoError(t, <-errs, "a replica must wait for another one's migration, not fail on its dirty flag")
+	}
+
+	version, dirty := schemaVersion(t, dbs[0])
+	assert.Equal(t, mustLatestMigrationVersion(t), version)
+	assert.False(t, dirty)
+}
+
+func TestRunMigrations_WaitsForAReplicaThatIsMigrating(t *testing.T) {
+	dsn := createDatabase(t)
+	other := openDatabase(t, dsn)
+	require.NoError(t, runMigrations(context.Background(), other))
+	// Another replica is in the middle of a migration: it holds the lock and the schema is dirty.
+	holder, err := other.Conn(context.Background())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = holder.Close() })
+	_, err = holder.ExecContext(context.Background(), "SELECT pg_advisory_lock($1, hashtext($2))", lockClass, migrationLockName)
+	require.NoError(t, err)
+	exec(t, other, "UPDATE schema_migrations SET dirty = true")
+
+	started := make(chan error, 1)
+	go func() { started <- runMigrations(context.Background(), openDatabase(t, dsn)) }()
+
+	select {
+	case err := <-started:
+		t.Fatalf("a replica must wait for the one migrating, but it returned: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	exec(t, other, "UPDATE schema_migrations SET dirty = false")
+	_, err = holder.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1, hashtext($2))", lockClass, migrationLockName)
+	require.NoError(t, err)
+
+	select {
+	case err := <-started:
+		assert.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the waiting replica never continued after the lock was released")
+	}
 }
 
 func mustLatestMigrationVersion(t *testing.T) uint {
