@@ -346,22 +346,7 @@ Keep your settings in a values file and pass it with `-f` every time. `--reuse-v
 
 The hook runs again on every upgrade. That keeps Argo CD's configuration in step with the chart (including the webhook token) and restarts `argocd-server`.
 
-### Upgrade from 0.2.0
-
-The pods of the backend and of the exporter restart on upgrade. The chart now always sets the cost provider on both, and the image follows the chart version. The exporter uses the `Recreate` strategy, so its metrics have a short gap while it restarts.
-
-Per-application costs can differ from those before the upgrade, for the same running workloads. The size of the change has not been measured, and each record is replaced at the application's next sync. Four changes cause it:
-
-- A pod that has ended is projected from the whole measured window, not from the span its own data covers. This is a correction: a short job was multiplied as if it had run for the whole month, so Jobs and CronJobs now come out lower.
-- Volumes no pod mounts are charged to the application that lists their claim, or to the only application in the namespace. This changes what an application's cost covers: such applications go up, and the namespace's own cost does not change.
-- Pods of operator-managed workloads, found by their owner labels, are counted in the application that owns them instead of staying in the namespace's cost. This also changes what an application's cost covers.
-- A pod the provider reports without a controller is matched to a Deployment, Rollout, StatefulSet, DaemonSet or Job by the shape of its pod name. This applies to OpenCost as well as Kubecost.
-
-The sync webhook refuses, with HTTP 400, a notification whose PersistentVolumeClaim has a name Kubernetes does not accept. Only workload names were checked before. A refused sync is not recorded, and the next one is.
-
-If a Kubecost cluster map is set (`openCost.kubecostClusters`), a change to it restarts the pods as well.
-
-The backend applies migrations at startup and never undoes them. A release that finds the database ahead of its own migrations exits at startup, as v0.2.0 does, so rolling back to v0.2.0 needs a backup taken before the upgrade restored, which loses the records written since, or migrations 011 and 012 undone by hand with their down files. The by-hand route has not been tested end to end.
+For the changes in each release that need action on your side, see the [upgrading notes](upgrading/overview.md).
 
 ### Upgrade from 0.1.0
 
