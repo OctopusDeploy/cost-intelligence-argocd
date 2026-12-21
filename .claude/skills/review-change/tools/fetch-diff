@@ -30,14 +30,18 @@ fi
 
 RAW="$OUT/review-raw.diff"
 # a user's color.ui=always or core.quotepath would change the headers the parser reads
-gd() { local sub=$1; shift; git -c color.ui=never -c core.quotepath=off "$sub" --no-color "$@"; }
+gd() {
+  local sub=$1; shift
+  git -c color.ui=never -c core.quotepath=off "$sub" --no-color --no-ext-diff --no-textconv \
+    --src-prefix=a/ --dst-prefix=b/ "$@"
+}
 case "$MODE" in
   pr)
     gh pr diff --color=never "$ARG" > "$RAW"
     gh pr view "$ARG" --json number,title,body,author,headRefOid,baseRefName,state,files > "$OUT/review-pr.json"
     ;;
   branch) gd diff "origin/main...$ARG" > "$RAW" ;;
-  diff)   gd diff origin/main...HEAD > "$RAW"; gd diff HEAD >> "$RAW"
+  diff)   gd diff "$(git merge-base origin/main HEAD)" > "$RAW"   # commits and working tree: one chunk per file
           # new files not yet added: include them as additions, without touching the index
           while IFS= read -r -d '' f; do
             gd diff --no-index -- /dev/null "$f" >> "$RAW" || true
@@ -93,7 +97,7 @@ def diff_path(chunk):
 
 skip = re.compile(r'^(vendor/|ui/dist/|go\.sum$|ui/package-lock\.json$)|(^|/)package-lock\.json$')
 files, skipped, keep, cur_keep = [], [], [], True
-for chunk in re.split(r'(?m)^(?=diff --git )', open(raw).read()):
+for chunk in re.split(r'(?m)^(?=diff --git )', open(raw, encoding='utf-8', errors='surrogateescape', newline='').read()):
     if not chunk.startswith('diff --git '):
         continue
     path = diff_path(chunk)
@@ -102,7 +106,7 @@ for chunk in re.split(r'(?m)^(?=diff --git )', open(raw).read()):
     else:
         files.append(path)
         keep.append(chunk)
-open(f'{out}/review-source.diff', 'w').write(''.join(keep))
+open(f'{out}/review-source.diff', 'w', encoding='utf-8', errors='surrogateescape', newline='').write(''.join(keep))
 open(f'{out}/review-files-source.txt', 'w').write('\n'.join(files) + '\n')
 open(f'{out}/review-files-skipped.txt', 'w').write('\n'.join(skipped) + '\n')
 
