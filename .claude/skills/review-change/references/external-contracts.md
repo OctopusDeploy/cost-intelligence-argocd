@@ -10,8 +10,8 @@ How to use it: L8 in SKILL.md asks for the inventory. For each system the diff t
 fact the new code relies on, find it below or open the upstream source or docs, and write down the
 input that breaks it. Entries tagged with a PR number come from a finding confirmed on that PR.
 Untagged entries were written from the upstream docs as known on 2026-12-07 and were not
-re-checked then. Re-check any entry with a tool before it carries a finding, and add a line when a
-review or a bot finds a new one.
+re-checked then. Re-check any entry with a tool before it carries a finding, and name any new fact a
+review or a bot finds in the report, so the maintainers can add it here in a separate change.
 
 ## GitHub Actions runner
 - A Docker container Action (`runs.using: docker`, `image: Dockerfile.x`) is built with the

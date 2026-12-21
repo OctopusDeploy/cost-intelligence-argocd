@@ -64,11 +64,13 @@ Four things the tool does not decide for you:
   `package-lock.json`, look at the hunks: a `replace` directive, or a `resolved` URL or
   integrity hash that points anywhere but the usual registry.
 - **Read the change, not your checkout.** Use `git show <head_sha>:<path>` for the PR head,
-  or check it out in a throwaway worktree. Whole-tree greps (Step 1c) run on whatever is
+  or check it out in a separate worktree (that only separates the checkout). Whole-tree greps (Step 1c) run on whatever is
   checked out, so say which one you grepped.
 - **The skill never posts to GitHub** (no `gh pr comment`, `gh pr review` or `gh api -X`),
-  but probes and throwaway tests execute the change's code. For a PR from a fork, run
-  them only in a container or a disposable worktree, and do not run `go list -m` or `npm`
+  but probes and throwaway tests execute the change's code with your permissions, and a
+  worktree does not limit that: it can still read your credentials and files outside the
+  checkout. For a PR from a fork, run them only in a sandbox with no host credentials,
+  sockets or writable host mounts, and do not run `go list -m` or `npm`
   against its `go.mod` or `package.json`: both download what the file names.
 - **Delete the scratch directory when the review ends**: `rm -rf "$SCRATCH"`.
 
@@ -366,7 +368,7 @@ OpenCost):
    and type), the identifiers it compares, the limits it relies on, what an error code means, what
    happens on forks, renames, multi-source apps, pagination.
 2. Find each fact in `references/external-contracts.md`, or open the upstream source or docs and
-   add it there. A fact you can't find anywhere is `unchecked`, and goes in the report as such.
+   put it in the report. A fact you can't find anywhere is `unchecked`, and goes in the report as such.
 3. For each fact, list the shapes upstream allows that the code does not handle (another field,
    another type, the list form of a singular field, the other token type) and write the input
    that breaks it. Then run it, as a throwaway test against the parser or the client with a

@@ -44,7 +44,9 @@ case "$MODE" in
   diff)   gd diff "$(git merge-base origin/main HEAD)" > "$RAW"   # commits and working tree: one chunk per file
           # new files not yet added: include them as additions, without touching the index
           while IFS= read -r -d '' f; do
-            gd diff --no-index -- /dev/null "$f" >> "$RAW" || true
+            # --no-index exits 1 when the files differ, which is the normal case here
+            rc=0; gd diff --no-index -- /dev/null "$f" >> "$RAW" || rc=$?
+            [ "$rc" -le 1 ] || { echo "fetch-diff: cannot read untracked file: $f" >&2; exit 1; }
             echo "fetch-diff: included untracked file: $f" >&2
           done < <(git ls-files -z -o --exclude-standard) ;;
 esac
