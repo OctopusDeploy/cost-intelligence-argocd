@@ -693,8 +693,11 @@ func newDatabaseAt(t *testing.T, version uint) (*sql.DB, *migrate.Migrate) {
 	t.Helper()
 	db := openDatabase(t, createDatabase(t))
 
-	m, err := newMigrator(db)
+	conn, err := db.Conn(context.Background())
 	require.NoError(t, err)
+	m, err := newMigrator(context.Background(), conn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = m.Close() })
 	if version > 0 {
 		require.NoError(t, m.Migrate(version))
 	}
@@ -1365,6 +1368,29 @@ func TestRunMigrations_AtLatest_IsANoOp(t *testing.T) {
 
 	version, _ := schemaVersion(t, db)
 	assert.Equal(t, mustLatestMigrationVersion(t), version)
+}
+
+func TestRunMigrations_TwoConnectionsAreEnoughToRunItRepeatedly(t *testing.T) {
+	db := openDatabase(t, createDatabase(t))
+	db.SetMaxOpenConns(2)
+
+	done := make(chan error, 1)
+	go func() {
+		for range 3 {
+			if err := runMigrations(context.Background(), db); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("runMigrations did not finish: it kept a pooled connection after returning")
+	}
 }
 
 func TestRunMigrations_AheadOfThisBinary_StartsAndLeavesSchemaAlone(t *testing.T) {

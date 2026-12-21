@@ -69,7 +69,7 @@ The chart cannot keep the PVC on uninstall, and it has no switch to run without 
 | `costIntelligence.nonOwnerKinds` | `[]` | Extra kinds Argo CD lists that never own pods (`NON_OWNER_KINDS`). |
 | `costIntelligence.vpa.enabled` | `true` | Read VPA recommendations for rightsizing (`VPA_ENABLED`) and give the ClusterRole read access to `verticalpodautoscalers`. See [Optional: rightsizing](installation.md#optional-rightsizing). |
 | `costIntelligence.logLevel` | `info` | `debug` also logs each OpenCost request URL and response body, in the API and the exporter (`LOG_LEVEL`). These name every namespace and its cost; turn it on only while troubleshooting. |
-| `costIntelligence.database.maxOpenConns` / `maxIdleConns` | `25` / `5` | Connection pool size per replica. Keep replicas times `maxOpenConns` below PostgreSQL's `max_connections`. |
+| `costIntelligence.database.maxOpenConns` / `maxIdleConns` | `25` / `5` | Connection pool size per replica. `maxOpenConns` must be 2 or more: the schema migration holds two connections while it runs. Keep replicas times `maxOpenConns` below PostgreSQL's `max_connections`. |
 | `costIntelligence.server.readTimeout` / `writeTimeout` / `idleTimeout` | `10s` / `10s` / `120s` | HTTP server timeouts. Raise `writeTimeout` if large Trends queries get cut off. |
 | `costIntelligence.image.repository` / `.tag` / `.pullPolicy` | `ghcr.io/octopusdeploy/cost-intelligence-argocd` / chart `appVersion` / `IfNotPresent` | The backend image, which the exporter runs too. Set `tag` to pin a release. |
 | `costIntelligence.resources` | 100m / 128Mi requested, 500m / 512Mi limit | |

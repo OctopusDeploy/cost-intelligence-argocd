@@ -34,10 +34,22 @@ func runMigrations(ctx context.Context, db *sql.DB) error {
 	}
 	defer release()
 
-	m, err := newMigrator(db)
+	// The migrator keeps its connection until closed, so it gets one this function owns and returns
+	// to the pool, rather than a connection the pool never sees again.
+	conn, err := db.Conn(ctx)
 	if err != nil {
+		return fmt.Errorf("taking a connection to migrate on: %w", err)
+	}
+	m, err := newMigrator(ctx, conn)
+	if err != nil {
+		_ = conn.Close()
 		return err
 	}
+	defer func() {
+		// Closing the migrator closes the source and the connection, never the pool: the driver is
+		// built from a connection, not from the *sql.DB.
+		_, _ = m.Close()
+	}()
 
 	ahead, err := aheadOfBinary(m)
 	if err != nil {
@@ -102,14 +114,15 @@ func latestMigrationVersion() (uint, error) {
 	return uint(latest), nil
 }
 
-// newMigrator returns a migrator over the migrations embedded in the binary.
-func newMigrator(db *sql.DB) (*migrate.Migrate, error) {
+// newMigrator returns a migrator over the migrations embedded in the binary, running on conn.
+// Closing the migrator closes conn but not the pool it came from.
+func newMigrator(ctx context.Context, conn *sql.Conn) (*migrate.Migrate, error) {
 	src, err := iofs.New(migrationsFS, "migrations")
 	if err != nil {
 		return nil, fmt.Errorf("creating migration source: %w", err)
 	}
 
-	driver, err := postgres.WithInstance(db, &postgres.Config{})
+	driver, err := postgres.WithConnection(ctx, conn, &postgres.Config{})
 	if err != nil {
 		return nil, fmt.Errorf("creating postgres migration driver: %w", err)
 	}
