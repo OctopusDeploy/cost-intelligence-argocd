@@ -87,7 +87,7 @@ costIntelligence:
   # - project.runner.gitlab.com/name   # GitLab Runner's CI job pods, charged to the runner's Application
 
   # PostgreSQL connection pool per replica (DB_MAX_OPEN_CONNS, DB_MAX_IDLE_CONNS). Keep
-  # replicas x maxOpenConns below PostgreSQL's max_connections.
+  # replicas x maxOpenConns below PostgreSQL's max_connections. maxOpenConns must be 2 or more.
   database:
     maxOpenConns: 25
     maxIdleConns: 5

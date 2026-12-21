@@ -32,6 +32,12 @@ import (
 	"github.com/OctopusDeploy/cost-intelligence-argocd/pkg/telemetry"
 )
 
+// schemaTimeout bounds checking and migrating the schema at start, including the wait for another
+// replica that is migrating. It is longer than the Helm startup probe allows on purpose: the probe is
+// the limit that applies in a cluster, and a shorter value here would restart a waiting replica while
+// the migrating one is still working.
+const schemaTimeout = 5 * time.Minute
+
 func main() {
 	logger := log.New(os.Stdout, "[cost-intelligence] ", log.LstdFlags|log.Lshortfile)
 
@@ -124,8 +130,9 @@ func runAPI(cfg *config.Config, logger *log.Logger) {
 		costStorage = storage.Instrumented(postgres, metrics.ObserveDatabase)
 	}
 
-	// Initialize database schema
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// Initialize database schema. A replica waits here while another one migrates, so the bound is
+	// generous; in a cluster the startup probe ends a wait that runs too long.
+	ctx, cancel := context.WithTimeout(context.Background(), schemaTimeout)
 	if err := costStorage.InitializeSchema(ctx); err != nil {
 		logger.Fatalf("Failed to initialize database schema: %v", err)
 	}

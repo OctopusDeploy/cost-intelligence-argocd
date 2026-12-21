@@ -118,7 +118,7 @@
             "maxOpenConns": {
               "type": "integer",
               "description": "DB_MAX_OPEN_CONNS",
-              "minimum": 1
+              "minimum": 2
             },
             "maxIdleConns": {
               "type": "integer",
