@@ -575,7 +575,13 @@ func measuredPeriod(resp AllocationResponse) (start, end time.Time) {
 		// An always-on workload, unlike a job or a bare pod, exists as long as its application: when
 		// its pods began inside the window the application is that young, however many pods came and
 		// went since (a rollout), and the whole window would project it too low by that factor.
-		if first := firstAlwaysOnStart(resp); first.After(resp.windowStart) && resp.windowEnd.Sub(first) >= MinMeasuredPeriod {
+		// A pod still running that began before it is older than that: its cost covers more of the
+		// window, so the period must too.
+		first := firstAlwaysOnStart(resp)
+		if running := earliestRunningStart(resp); !running.IsZero() && running.Before(first) {
+			first = running
+		}
+		if first.After(resp.windowStart) && resp.windowEnd.Sub(first) >= MinMeasuredPeriod {
 			return first, resp.windowEnd
 		}
 		return resp.windowStart, resp.windowEnd
@@ -591,6 +597,24 @@ func firstAlwaysOnStart(resp AllocationResponse) time.Time {
 		for key, alloc := range allocations {
 			if isVirtualAllocation(key) || isUnmountedVolumes(alloc) || alloc.Start.IsZero() ||
 				!models.IsAlwaysOnKind(alloc.Properties.ControllerKind) {
+				continue
+			}
+			if first.IsZero() || alloc.Start.Before(first) {
+				first = alloc.Start
+			}
+		}
+	}
+	return first
+}
+
+// earliestRunningStart returns when the earliest pod still running at the end of resp's window
+// began, or the zero time when there is none.
+func earliestRunningStart(resp AllocationResponse) time.Time {
+	var first time.Time
+	for _, allocations := range resp.Data {
+		for key, alloc := range allocations {
+			if isVirtualAllocation(key) || isUnmountedVolumes(alloc) || alloc.Start.IsZero() ||
+				alloc.End.Before(resp.windowEnd.Add(-MinMeasuredPeriod)) {
 				continue
 			}
 			if first.IsZero() || alloc.Start.Before(first) {

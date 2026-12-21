@@ -740,6 +740,19 @@ func TestMeasuredPeriod_AnAlwaysOnWorkloadDatesAnApplicationWithEndedPods(t *tes
 	}
 	assert.InDelta(t, 30.0, monthlyFactor(measuredPeriod(old)), 1e-9)
 
+	// A bare pod that has run the whole window beside a Deployment started an hour ago: its cost
+	// covers the day, so the period does too (another application's pod in the same namespace).
+	sharedNamespace := AllocationResponse{
+		Data: []map[string]AllocationData{{
+			"web":  {Start: end.Add(-time.Hour), End: end, Properties: props("deployment")},
+			"bare": {Start: windowStart, End: end},
+			"job":  {Start: end.Add(-3 * time.Hour), End: end.Add(-2 * time.Hour), Properties: props("job")},
+		}},
+		windowStart: windowStart,
+		windowEnd:   end,
+	}
+	assert.InDelta(t, 30.0, monthlyFactor(measuredPeriod(sharedNamespace)), 1e-9)
+
 	// Less than MinMeasuredPeriod of an always-on workload is too little to project from.
 	fresh := AllocationResponse{
 		Data: []map[string]AllocationData{{
