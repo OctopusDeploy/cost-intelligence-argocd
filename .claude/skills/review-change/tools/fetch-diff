@@ -36,10 +36,11 @@ case "$MODE" in
     ;;
   branch) git diff "origin/main...$ARG" > "$RAW" ;;
   diff)   git diff origin/main...HEAD > "$RAW"; git diff HEAD >> "$RAW"
-          if [ -n "$(git ls-files -o --exclude-standard)" ]; then
-            echo "fetch-diff: untracked files are NOT in this diff (git add -N them to include):" >&2
-            git ls-files -o --exclude-standard >&2
-          fi ;;
+          # new files not yet added: include them as additions, without touching the index
+          while IFS= read -r -d '' f; do
+            git diff --no-index -- /dev/null "$f" >> "$RAW" || true
+            echo "fetch-diff: included untracked file: $f" >&2
+          done < <(git ls-files -z -o --exclude-standard) ;;
 esac
 [ -s "$RAW" ] || { echo "fetch-diff: empty diff" >&2; exit 1; }
 # GitHub marks a diff it cut short with a line that starts with this text; a diff line

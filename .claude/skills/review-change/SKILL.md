@@ -55,7 +55,7 @@ It writes `review-source.diff` (vendor, `ui/dist`, `go.sum` and lockfiles stripp
 PRs, `review-pr.json`. It exits non-zero if the fetch fails or is truncated: fix
 that and do not review. It compares against `origin/main`, so fetch it first; a stale
 or fork `origin` gives a diff that looks right and is not. In `--diff` mode, untracked
-files are not in the diff (the tool lists them; `git add -N` includes them).
+files are added to the diff as new files (the tool lists them), and the index is not touched.
 
 Four things the tool does not decide for you:
 
