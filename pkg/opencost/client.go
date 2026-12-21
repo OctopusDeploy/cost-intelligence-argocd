@@ -551,10 +551,12 @@ const MinMeasuredPeriod = 5 * time.Minute
 // how long their application has existed, and projecting their seconds of life onto a month would
 // price them as if they ran for it. That holds while one of them happens to be running now: the span
 // from the first job to the present is then an hour or two, not the application's age. An always-on
-// workload does date its application, so a pod of one that began inside the window starts the period
-// there; otherwise only when every pod is still running does the earliest start date a young application.
+// workload does date its application, so when every pod that ended belongs to one (a rollout) and one
+// began inside the window, the period starts there. A job or bare pod that ended keeps the whole
+// window, even beside a young Deployment: the pods share one period and the job would be priced as
+// a month of runs. Otherwise only when every pod is still running does the earliest start date a young application.
 func measuredPeriod(resp AllocationResponse) (start, end time.Time) {
-	ended := false
+	ended, endedOther := false, false
 	for _, allocations := range resp.Data {
 		for key, alloc := range allocations {
 			if isVirtualAllocation(key) || isUnmountedVolumes(alloc) {
@@ -568,6 +570,7 @@ func measuredPeriod(resp AllocationResponse) (start, end time.Time) {
 			}
 			if !resp.windowEnd.IsZero() && !alloc.End.IsZero() && !alloc.End.After(resp.windowEnd.Add(-MinMeasuredPeriod)) {
 				ended = true
+				endedOther = endedOther || !models.IsAlwaysOnKind(alloc.Properties.ControllerKind)
 			}
 		}
 	}
@@ -578,6 +581,12 @@ func measuredPeriod(resp AllocationResponse) (start, end time.Time) {
 		// A pod still running that began before it is older than that: its cost covers more of the
 		// window, so the period must too.
 		first := firstAlwaysOnStart(resp)
+		if endedOther {
+			// A job or bare pod that came and went is projected from the whole window; a shorter
+			// period would price it as if it had run for a month. Pods share one period, so the
+			// whole window stays whenever one of them ended.
+			first = time.Time{}
+		}
 		if running := earliestRunningStart(resp); !running.IsZero() && running.Before(first) {
 			first = running
 		}

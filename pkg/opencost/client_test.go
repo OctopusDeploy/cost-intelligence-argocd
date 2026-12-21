@@ -695,7 +695,8 @@ func TestMeasuredPeriod_AnAlwaysOnWorkloadDatesAnApplicationWithEndedPods(t *tes
 	}
 	assert.InDelta(t, 720.0, monthlyFactor(measuredPeriod(rollout)), 1e-9, "an hour of data projected onto a month")
 
-	// A job beside the Deployment does not date it.
+	// A finished job beside a young Deployment: pods share one period, and the job would be priced
+	// as a month of runs if it shrank to the Deployment's age, so the whole window stays.
 	withJob := AllocationResponse{
 		Data: []map[string]AllocationData{{
 			"web": {Start: end.Add(-time.Hour), End: end, Properties: props("deployment")},
@@ -704,7 +705,7 @@ func TestMeasuredPeriod_AnAlwaysOnWorkloadDatesAnApplicationWithEndedPods(t *tes
 		windowStart: windowStart,
 		windowEnd:   end,
 	}
-	assert.InDelta(t, 720.0, monthlyFactor(measuredPeriod(withJob)), 1e-9)
+	assert.InDelta(t, 30.0, monthlyFactor(measuredPeriod(withJob)), 1e-9)
 
 	// Only jobs and bare pods, as an Airflow worker launches: the whole window.
 	jobs := AllocationResponse{
@@ -752,6 +753,18 @@ func TestMeasuredPeriod_AnAlwaysOnWorkloadDatesAnApplicationWithEndedPods(t *tes
 		windowEnd:   end,
 	}
 	assert.InDelta(t, 30.0, monthlyFactor(measuredPeriod(sharedNamespace)), 1e-9)
+
+	// A rollout an hour in beside a bare pod that ran the whole window: the pod's cost covers the day.
+	rolloutBesideOldPod := AllocationResponse{
+		Data: []map[string]AllocationData{{
+			"api-old": {Start: end.Add(-time.Hour), End: end.Add(-20 * time.Minute), Properties: props("deployment")},
+			"api-new": {Start: end.Add(-20 * time.Minute), End: end, Properties: props("deployment")},
+			"bare":    {Start: windowStart, End: end},
+		}},
+		windowStart: windowStart,
+		windowEnd:   end,
+	}
+	assert.InDelta(t, 30.0, monthlyFactor(measuredPeriod(rolloutBesideOldPod)), 1e-9)
 
 	// Less than MinMeasuredPeriod of an always-on workload is too little to project from.
 	fresh := AllocationResponse{
