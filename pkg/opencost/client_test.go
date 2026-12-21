@@ -673,6 +673,85 @@ func TestParsePodBreakdown_EndedPodsAreProjectedFromTheWholeWindow(t *testing.T)
 	assert.InDelta(t, 720.0/10, monthlyFactor(measuredPeriod(running)), 1e-9)
 }
 
+// An always-on workload dates its application: a Deployment created an hour ago whose first pod was
+// replaced by a rollout has an hour of data, so the ended pod must not stretch the period to the whole
+// window and project the application a day too low. Jobs and pods without a controller still say
+// nothing about the application's age.
+func TestMeasuredPeriod_AnAlwaysOnWorkloadDatesAnApplicationWithEndedPods(t *testing.T) {
+	t.Parallel()
+
+	end := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	windowStart := end.Add(-24 * time.Hour)
+	props := func(kind string) AllocationProperties { return AllocationProperties{ControllerKind: kind} }
+
+	// A rollout one hour in: the first pod ended 20 minutes ago, its replacement runs.
+	rollout := AllocationResponse{
+		Data: []map[string]AllocationData{{
+			"api-old": {Start: end.Add(-time.Hour), End: end.Add(-20 * time.Minute), Properties: props("deployment")},
+			"api-new": {Start: end.Add(-20 * time.Minute), End: end, Properties: props("deployment")},
+		}},
+		windowStart: windowStart,
+		windowEnd:   end,
+	}
+	assert.InDelta(t, 720.0, monthlyFactor(measuredPeriod(rollout)), 1e-9, "an hour of data projected onto a month")
+
+	// A job beside the Deployment does not date it.
+	withJob := AllocationResponse{
+		Data: []map[string]AllocationData{{
+			"web": {Start: end.Add(-time.Hour), End: end, Properties: props("deployment")},
+			"job": {Start: end.Add(-3 * time.Hour), End: end.Add(-2 * time.Hour), Properties: props("job")},
+		}},
+		windowStart: windowStart,
+		windowEnd:   end,
+	}
+	assert.InDelta(t, 720.0, monthlyFactor(measuredPeriod(withJob)), 1e-9)
+
+	// Only jobs and bare pods, as an Airflow worker launches: the whole window.
+	jobs := AllocationResponse{
+		Data: []map[string]AllocationData{{
+			"job":  {Start: end.Add(-3 * time.Hour), End: end.Add(-2 * time.Hour), Properties: props("job")},
+			"bare": {Start: end.Add(-time.Hour), End: end.Add(-30 * time.Minute)},
+		}},
+		windowStart: windowStart,
+		windowEnd:   end,
+	}
+	assert.InDelta(t, 30.0, monthlyFactor(measuredPeriod(jobs)), 1e-9)
+
+	// A mature application rolled out mid-window: OpenCost clamps the replaced pod's start to the
+	// window, so it still dates the application to the whole window.
+	matureRollout := AllocationResponse{
+		Data: []map[string]AllocationData{{
+			"api-old": {Start: windowStart, End: end.Add(-4 * time.Hour), Properties: props("deployment")},
+			"api-new": {Start: end.Add(-4 * time.Hour), End: end, Properties: props("deployment")},
+		}},
+		windowStart: windowStart,
+		windowEnd:   end,
+	}
+	assert.InDelta(t, 30.0, monthlyFactor(measuredPeriod(matureRollout)), 1e-9)
+
+	// A Deployment that has run since the start of the window: the whole window.
+	old := AllocationResponse{
+		Data: []map[string]AllocationData{{
+			"web": {Start: windowStart, End: end, Properties: props("deployment")},
+			"job": {Start: end.Add(-3 * time.Hour), End: end.Add(-2 * time.Hour), Properties: props("job")},
+		}},
+		windowStart: windowStart,
+		windowEnd:   end,
+	}
+	assert.InDelta(t, 30.0, monthlyFactor(measuredPeriod(old)), 1e-9)
+
+	// Less than MinMeasuredPeriod of an always-on workload is too little to project from.
+	fresh := AllocationResponse{
+		Data: []map[string]AllocationData{{
+			"web": {Start: end.Add(-time.Minute), End: end, Properties: props("deployment")},
+			"job": {Start: end.Add(-3 * time.Hour), End: end.Add(-2 * time.Hour), Properties: props("job")},
+		}},
+		windowStart: windowStart,
+		windowEnd:   end,
+	}
+	assert.InDelta(t, 30.0, monthlyFactor(measuredPeriod(fresh)), 1e-9)
+}
+
 // Kubecost reports its reconciliation with the cloud bill beside each cost, not in it: a pod's
 // $2.99 of cross-zone network cost the provider never charged carries an adjustment of -$2.99, and
 // Kubecost's own total is the sum.
