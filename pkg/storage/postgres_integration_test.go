@@ -1410,7 +1410,7 @@ func TestRunMigrations_ReplicasStartingTogether_AllSucceed(t *testing.T) {
 		go func() { errs <- runMigrations(context.Background(), db) }()
 	}
 	for range replicas {
-		assert.NoError(t, <-errs, "a replica must wait for another one's migration, not fail on its dirty flag")
+		require.NoError(t, <-errs, "a replica must wait for another one's migration, not fail on its dirty flag")
 	}
 
 	version, dirty := schemaVersion(t, dbs[0])
@@ -1445,7 +1445,7 @@ func TestRunMigrations_WaitsForAReplicaThatIsMigrating(t *testing.T) {
 
 	select {
 	case err := <-started:
-		assert.NoError(t, err)
+		require.NoError(t, err)
 	case <-time.After(10 * time.Second):
 		t.Fatal("the waiting replica never continued after the lock was released")
 	}
