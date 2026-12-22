@@ -10,13 +10,15 @@ const LIST_ID = 'cost-intel-orphaned-pods';
 // OrphanedPodsNotice reports namespace pods with no CPU or memory use, collapsed by default.
 // It renders nothing while loading or when there are none. On an application's page, pass appName and
 // appCtx: the namespace is then the one the application deploys to, fetched as that application.
-export const OrphanedPodsNotice: React.FC<{ namespace: string; appName?: string; appCtx?: AppContext }> = ({
-  namespace,
-  appName,
-  appCtx,
-}) => {
+// Given cluster, the namespace is read in that cluster, not the one selected.
+export const OrphanedPodsNotice: React.FC<{
+  namespace: string;
+  appName?: string;
+  appCtx?: AppContext;
+  cluster?: string;
+}> = ({ namespace, appName, appCtx, cluster }) => {
   const t = useTokens();
-  const { pods, loading } = useOrphanedPods(namespace, appName, appCtx);
+  const { pods, loading } = useOrphanedPods(namespace, appName, appCtx, cluster);
   const [open, setOpen] = useState(false);
 
   if (loading || pods.length === 0) return null;

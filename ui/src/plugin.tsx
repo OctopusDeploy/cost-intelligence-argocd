@@ -4,6 +4,7 @@ import { RemoteClusterPanel } from './components/RemoteClusterPanel';
 import { AppContext } from './utils/api';
 import { BUDGET_ANNOTATION } from './utils/budget';
 import { Destination, otherCluster } from './utils/destination';
+import { useKnownClusters, useMeasuredClusters } from './hooks/useMeasuredClusters';
 import { ManagedResource, podOwners } from './utils/ownership';
 
 // This component renders in the Application details view
@@ -51,15 +52,24 @@ export const CostIntelligenceTab: React.FC<ApplicationDetailsTabProps> = ({
     [application?.status?.resources]
   );
 
+  // Where the application deploys is another cluster unless the service measures that one too.
+  const deploysElsewhere = otherCluster(application?.spec?.destination) !== null;
+  const measuredClusters = useMeasuredClusters(deploysElsewhere);
+  const knownClusters = useKnownClusters(deploysElsewhere);
+
   if (!appName) {
     return <div>Unable to determine application name</div>;
   }
+  if (deploysElsewhere && measuredClusters === null) {
+    return null; // the list of measured clusters is still loading
+  }
 
   // OpenCost measures only the cluster the service runs in, so an application deploying elsewhere has
-  // no cost to show, and its views would fetch nothing useful.
-  const cluster = otherCluster(application.spec?.destination);
+  // no cost to show, and its views would fetch nothing useful. Kubecost measures the clusters of its
+  // cluster map as well.
+  const cluster = otherCluster(application.spec?.destination, measuredClusters ?? []);
   if (cluster) {
-    return <RemoteClusterPanel cluster={cluster} />;
+    return <RemoteClusterPanel cluster={cluster} known={knownClusters} mapped={measuredClusters ?? []} />;
   }
 
   return (

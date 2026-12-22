@@ -29,6 +29,7 @@ function withMeasurementAge(days: number, measuredHours?: number, record: Partia
       ...record,
     } as CostData,
     trend: null,
+    month: null,
     dailyCosts: [
       {
         date: '2026-09-15',
@@ -39,6 +40,8 @@ function withMeasurementAge(days: number, measuredHours?: number, record: Partia
         storageCost: 0,
       },
     ],
+    dailyScope: null,
+    monthScope: null,
     refetch,
   });
 }

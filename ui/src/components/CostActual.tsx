@@ -12,7 +12,7 @@ import { StatStrip } from './StatStrip';
 import { useContainerWidth } from '../hooks/useContainerWidth';
 import { useDataQuality } from '../hooks/useDataQuality';
 import { cardStyle, Tokens, useTokens } from '../theme/tokens';
-import { CostData, CostTrend, DataQuality, Rightsizing } from '../utils/api';
+import { CostData, CostTrend, DataQuality, MonthCost, Rightsizing } from '../utils/api';
 import { readBudget } from '../utils/budget';
 import {
   changeDrivers,
@@ -22,6 +22,7 @@ import {
   NOT_TIED_TO_A_POD,
   asApplication,
   measuredAtInstall,
+  monthBasis,
   previousMeasurement,
   recommendCpuRequest,
   SharedNamespace,
@@ -44,6 +45,8 @@ interface CostActualProps {
   rightsizing?: Rightsizing | null;
   // budgetAnnotation is the value of the application's budget annotation, if it has one.
   budgetAnnotation?: string;
+  // month is the calendar month so far and projected, from the daily history.
+  month?: MonthCost | null;
 }
 
 export const CostActual: React.FC<CostActualProps> = ({
@@ -55,6 +58,7 @@ export const CostActual: React.FC<CostActualProps> = ({
   managedResources,
   rightsizing = null,
   budgetAnnotation,
+  month = null,
 }) => {
   const t = useTokens();
   const quality = useDataQuality();
@@ -89,6 +93,7 @@ export const CostActual: React.FC<CostActualProps> = ({
   const cloud = data.cloudEstimate?.totalMonthlyCost ?? 0;
   // The sum of the two figures as shown, so the Kubernetes cost stays the one on every page.
   const monthlyCost = sumRounded([kubernetes, cloud]);
+  const monthLabel = month ? monthBasis(month).label : null;
   // A budget is the application's own, so a record that measured the whole namespace can't be held to it.
   const budget = measuredAlone ? readBudget(budgetAnnotation, monthlyCost) : null;
   const change = costChange(latest, previous);
@@ -151,6 +156,15 @@ export const CostActual: React.FC<CostActualProps> = ({
                   ? "This app's workloads"
                   : 'Kubernetes workloads',
           },
+          ...(month
+            ? [
+                {
+                  label: 'This month',
+                  value: formatMoney(month.projected),
+                  detail: `${formatMoney(month.toDate)} so far, day ${month.daysElapsed} of ${month.daysInMonth}${monthLabel ? ` · ${monthLabel}` : ''}`,
+                },
+              ]
+            : []),
           {
             label: 'Since last sync',
             value: change ? <ChangeValue change={change} t={t} /> : '—',

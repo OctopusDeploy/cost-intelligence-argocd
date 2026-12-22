@@ -3,11 +3,12 @@ import { AppContext, OrphanedPod, fetchAppOrphanedPods, fetchOrphanedPods } from
 
 // useOrphanedPods loads the orphaned pods in namespace. Given appName, it asks for them as that
 // application, which any viewer of the application may do; otherwise it asks for the namespace,
-// which only viewers of cluster-wide costs may do.
+// which only viewers of cluster-wide costs may do, in cluster when given (else the selected one).
 export function useOrphanedPods(
   namespace: string | null,
   appName?: string,
-  appCtx?: AppContext
+  appCtx?: AppContext,
+  cluster?: string
 ): {
   pods: OrphanedPod[];
   loading: boolean;
@@ -22,7 +23,7 @@ export function useOrphanedPods(
     }
     let cancelled = false;
     setLoading(true);
-    (appName ? fetchAppOrphanedPods(appName, appCtx) : fetchOrphanedPods(namespace))
+    (appName ? fetchAppOrphanedPods(appName, appCtx) : fetchOrphanedPods(namespace, cluster))
       .then(data => {
         if (!cancelled) {
           setPods(data.orphanedPods ?? []);
@@ -35,7 +36,7 @@ export function useOrphanedPods(
         if (!cancelled) setLoading(false);
       });
     return () => { cancelled = true; };
-  }, [namespace, appName, appCtx]);
+  }, [namespace, appName, appCtx, cluster]);
 
   return { pods, loading };
 }
