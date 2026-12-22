@@ -1,9 +1,13 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useNamespaceData } from './useNamespaceData';
-import { CostData, fetchNamespaceApps, fetchNamespaces, NamespaceSummary } from '../utils/api';
+import { ClusterUnavailableError, CostData, fetchNamespaceApps, fetchNamespaces, NamespaceSummary } from '../utils/api';
 
-vi.mock('../utils/api', () => ({ fetchNamespaces: vi.fn(), fetchNamespaceApps: vi.fn() }));
+vi.mock('../utils/api', () => ({
+  fetchNamespaces: vi.fn(),
+  fetchNamespaceApps: vi.fn(),
+  ClusterUnavailableError: class ClusterUnavailableError extends Error {},
+}));
 
 const REFRESH_MS = 30_000;
 const measuredAt = '2026-09-16T08:00:00Z';
@@ -136,5 +140,27 @@ describe('useNamespaceData', () => {
     await settle();
     expect(vi.mocked(fetchNamespaceApps)).toHaveBeenLastCalledWith('monitoring', 'eks-b');
     expect(result.current.selectedNs).toBe('eks-b/monitoring');
+  });
+
+  it('reports a cluster the service does not list as unavailable, not as a failed request', async () => {
+    vi.mocked(fetchNamespaceApps).mockRejectedValue(new ClusterUnavailableError('400: unknown cluster'));
+    const { result } = renderHook(() => useNamespaceData('prometheus'));
+    await settle();
+
+    expect(result.current.appsUnavailable).toBe(true);
+    expect(result.current.appsError).toBeNull();
+    expect(result.current.apps).toEqual([]);
+  });
+
+  it('shows the namespace again once its cluster is listed', async () => {
+    vi.mocked(fetchNamespaceApps).mockRejectedValueOnce(new ClusterUnavailableError('400: unknown cluster'));
+    const { result } = renderHook(() => useNamespaceData('prometheus'));
+    await settle();
+    expect(result.current.appsUnavailable).toBe(true);
+
+    await act(async () => void (await result.current.reload()));
+
+    expect(result.current.appsUnavailable).toBe(false);
+    expect(result.current.apps).toEqual([record('redis')]);
   });
 });

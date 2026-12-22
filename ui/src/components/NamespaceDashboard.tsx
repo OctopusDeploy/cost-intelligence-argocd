@@ -49,11 +49,18 @@ const PROVIDER_LABELS: Record<string, string> = { AWS: 'EKS', GCP: 'GKE', Azure:
 // NamespaceDashboard is the plugin's system-level page: cluster costs by namespace and application,
 // applications ranked by idle spend, and chargeback by Kubernetes label.
 export const NamespaceDashboard: React.FC = () => {
-  const clusters = useClusters();
+  const { clusters, loaded } = useClusters();
   const [urlCluster, setUrlCluster] = useUrlState<string>('costCluster', '');
   // No cluster, or one the service does not list, is all of them. The live views (idle spend, chargeback,
   // control plane, pricing) read one cluster at a time: all reads this one, the first listed.
   const known = clusters.find(c => c.id === urlCluster);
+  // The address keeps no cluster the service does not list, so a stale link does not stay in it. Replaced,
+  // not pushed: Back must not return to the cleaned link. Only once the list has been read: before that, or
+  // after a failed read, a valid cluster is not yet known to be missing.
+  const unlisted = loaded && urlCluster !== '' && !known;
+  useEffect(() => {
+    if (unlisted) setUrlCluster('', 'replace');
+  }, [unlisted, setUrlCluster]);
   const cluster = known && !known.local ? known.id : '';
   const all = clusters.length > 1 && !known;
   const live = all || !known ? clusters.find(c => c.local)?.id || '' : known.id;
@@ -271,6 +278,7 @@ const NamespacesView: React.FC<NamespacesViewProps> = ({ all, clusterCount, clus
             records={data.apps}
             loading={data.appsLoading || argo.loading}
             error={data.appsError}
+            unavailable={data.appsUnavailable}
             argoApps={argo.applications}
             argoError={argo.error}
           />
@@ -379,6 +387,8 @@ interface NamespaceDetailProps {
   records: CostData[];
   loading: boolean;
   error: string | null;
+  // unavailable: the service does not list the namespace's cluster right now.
+  unavailable: boolean;
   argoApps: ArgoApplication[];
   argoError: string | null;
 }
@@ -389,6 +399,7 @@ const NamespaceDetail: React.FC<NamespaceDetailProps> = ({
   records,
   loading,
   error,
+  unavailable,
   argoApps,
   argoError,
 }) => {
@@ -411,7 +422,14 @@ const NamespaceDetail: React.FC<NamespaceDetailProps> = ({
 
   let applications: React.ReactNode;
   if (loading && records.length === 0) applications = <Notice>Loading applications…</Notice>;
-  else if (error) applications = <ErrorNotice message={error} />;
+  else if (unavailable) {
+    applications = (
+      <Notice>
+        {namespace.cluster ? `Cluster ${namespace.cluster} is` : 'The cluster of this namespace is'} not available right now. Its
+        applications show again once the service lists the cluster.
+      </Notice>
+    );
+  } else if (error) applications = <ErrorNotice message={error} />;
   else if (breakdown.apps.length === 0) applications = <Notice>No cost records for this namespace yet.</Notice>;
   else {
     applications = (

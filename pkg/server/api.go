@@ -194,6 +194,9 @@ func (s *CostAPIServer) choices() []ClusterChoice {
 	return choices
 }
 
+// ClusterUnavailableCode is the code of the answer to a request naming a cluster the service does not list.
+const ClusterUnavailableCode = "cluster_unavailable"
+
 // selectCluster has a cluster-wide request read the cluster named by ?cluster=, one of s.clusters.
 // Without a list, or without the parameter, the request reads this cluster, as before.
 func (s *CostAPIServer) selectCluster(next http.Handler) http.Handler {
@@ -210,8 +213,11 @@ func (s *CostAPIServer) selectCluster(next http.Handler) http.Handler {
 				return
 			}
 		}
+		// Never read: the name reaches the cost backend only once it is one of the listed. The code lets
+		// the page explain that the cluster is not available right now (the service reads the backend's
+		// cluster names at start and every ten minutes, so a recorded cluster can be missing from them).
 		render.Status(r, http.StatusBadRequest)
-		render.JSON(w, r, map[string]string{"error": "unknown cluster"})
+		render.JSON(w, r, map[string]string{"error": "unknown cluster", "code": ClusterUnavailableCode})
 	})
 }
 

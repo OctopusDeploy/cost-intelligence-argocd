@@ -455,6 +455,38 @@ func TestClusterScopedRoutes_ReadOnlyTheClustersTheyList(t *testing.T) {
 	}
 }
 
+func TestClusterScopedRoutes_AnUnlistedClusterIsAnsweredWithACodeTheUICanExplain(t *testing.T) {
+	t.Parallel()
+
+	// A namespace recorded on eks-eu stays listed after the service restarted or lost the cluster in
+	// discovery; opening it names a cluster that is not listed right now.
+	store := &mockStorage{
+		listNamespacesFn: func(_ context.Context) ([]models.NamespaceSummary, error) {
+			return []models.NamespaceSummary{{Namespace: "shop", Cluster: "eks-eu", TotalCost: 5}}, nil
+		},
+		getLatestActualsForNamespaceFn: func(_ context.Context, _ string) ([]models.CostActual, error) {
+			t.Error("a cluster nobody listed must not be read")
+			return nil, nil
+		},
+	}
+	srv := newTestAPIServer(t, store,
+		WithClusters([]ClusterChoice{{ID: "eks-hub", Local: true}}),
+		WithDiscoveredClusters(func() []string { return nil }))
+	gate := asApp(testGateApp.String())
+
+	for _, path := range []string{
+		"/api/cost-analysis/namespace/shop/apps?cluster=eks-eu",
+		"/api/cost-analysis/namespace/shop/orphaned-pods?cluster=eks-eu",
+	} {
+		rr := doRequestWithHeaders(t, srv, http.MethodGet, path, nil, gate)
+
+		assert.Equal(t, http.StatusBadRequest, rr.Code, path)
+		var body map[string]string
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body), path)
+		assert.Equal(t, "cluster_unavailable", body["code"], path)
+	}
+}
+
 func TestClusterScopedRoutes_WithoutAClusterListTheParameterIsIgnored(t *testing.T) {
 	t.Parallel()
 
