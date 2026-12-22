@@ -30,7 +30,7 @@ import { efficiencyLevel, hasRequests, recommendCpuRequest } from '../utils/cost
 import { formatMoney, formatPercent, pluralize, sumRounded } from '../utils/format';
 import { PAIRED_ROW_MIN, SIDE_LIST_MIN } from '../utils/layout';
 import { ArgoApplication, splitNamespaceByApp } from '../utils/namespaceApps';
-import { findNamespace, namespaceKey } from '../utils/namespaceKey';
+import { findNamespace, namespaceKey, namespacesOf } from '../utils/namespaceKey';
 
 type View = 'namespaces' | 'idle' | 'chargeback';
 
@@ -122,6 +122,8 @@ const ClusterDashboard: React.FC<ClusterDashboardProps> = ({ picker, all, cluste
   );
 
   const { namespaces } = namespaceData;
+  // Chargeback reads one cluster, so while all are shown it lists the namespaces of that one.
+  const chargebackNamespaces = useMemo(() => (all && clusterName ? namespacesOf(namespaces, clusterName) : namespaces), [all, clusterName, namespaces]);
   const listedNamespaces = useMemo(() => new Set(namespaces.map(namespaceKey)), [namespaces]);
 
   const latestMeasuredAt = namespaceData.namespaces.reduce<string | null>(
@@ -167,7 +169,7 @@ const ClusterDashboard: React.FC<ClusterDashboardProps> = ({ picker, all, cluste
             onSelectNamespace={openNamespace}
           />
         )}
-        {view === 'chargeback' && <ChargebackView namespaces={namespaceData.namespaces} />}
+        {view === 'chargeback' && <ChargebackView namespaces={chargebackNamespaces} />}
       </div>
     </PluginFrame>
   );

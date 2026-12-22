@@ -17,3 +17,11 @@ export function splitNamespaceKey(key: string): { cluster?: string; namespace: s
 export function findNamespace<T extends Pick<NamespaceSummary, 'namespace' | 'cluster'>>(list: T[], key: string): T | undefined {
   return list.find(ns => namespaceKey(ns) === key) ?? list.find(ns => ns.namespace === key);
 }
+
+// namespacesOf is the namespaces that belong to one cluster, in the cost backend's name. A namespace
+// names the cluster it was measured in; one stored before that was recorded names the clusters its
+// applications run on, and one that names neither is kept, as there is nothing to say it is another
+// cluster's.
+export function namespacesOf<T extends Pick<NamespaceSummary, 'namespace' | 'cluster' | 'clusters'>>(list: T[], cluster: string): T[] {
+  return list.filter(ns => (ns.cluster ? ns.cluster === cluster : !ns.clusters?.length || ns.clusters.includes(cluster)));
+}
