@@ -65,6 +65,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - The namespace page now counts the pods of an application's CronJob runs and Argo Rollouts under the application, the same way the application's own cost is measured, instead of listing them as not managed by an Argo CD app.
 - The cost anomaly notice now groups the thousands of the rolling average, like every other amount.
 - For an older cost record that covers the whole namespace, an application's tab now counts the pods of its CronJob runs and Argo Rollouts as its own, instead of as other workloads in the namespace. A pod without a controller no longer counts as the application's just because it shares the name of one of its Deployments.
+- The Monthly cost item in an application's status panel asked for more than it shows. It no longer reads the cost trend it never used, reads the daily costs only through yesterday (stored, so OpenCost is not asked for them), refreshes every 5 minutes instead of every minute, and shares one load with the Cost Intelligence tab when it is open, instead of loading the same data again beside it. What it shows is unchanged.
 
 ## [0.2.0] - 2026-11-05
 
