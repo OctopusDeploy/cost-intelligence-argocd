@@ -51,7 +51,7 @@ function monthEnd(date: string): string {
 }
 
 // presetRange resolves a preset against today. "This month" runs to the month's last day, so the
-// forecast has somewhere to go; the rolling presets end today.
+// month-end estimate has somewhere to go; the rolling presets end today.
 export function presetRange(id: Exclude<RangeId, 'custom'>, today: string): DayRange {
   switch (id) {
     case 'month':

@@ -172,6 +172,65 @@ describe('CostPanel', () => {
     expect(screen.queryByText(label)).toBeNull();
   });
 
+  describe('the month-end estimate on Trends', () => {
+    const thisMonth = new Date().toISOString().slice(0, 7);
+    const [year, monthNumber] = thisMonth.split('-').map(Number);
+    const month = {
+      month: thisMonth,
+      toDate: 100,
+      projected: 300,
+      dailyRunRate: 10,
+      runRateDays: 7,
+      daysElapsed: 10,
+      daysInMonth: new Date(Date.UTC(year, monthNumber, 0)).getUTCDate(),
+    };
+    const pod = (name: string, controller: string, controllerKind: string) => ({
+      name,
+      namespace: 'shop',
+      controller,
+      controllerKind,
+      cpuCost: 1,
+      ramCost: 0,
+      totalCost: 1,
+    });
+    const managed: ManagedResource[] = [{ kind: 'Deployment', name: 'web' }];
+    const sharedPods = [pod('web-1', 'web', 'deployment'), pod('db-0', 'db', 'statefulset')];
+
+    function openTrends(record: Partial<CostData> | null, monthScope: 'application' | 'namespace') {
+      withMeasurementAge(1, undefined, record ?? {});
+      const returned = vi.mocked(useCostData)('demo', undefined);
+      const yesterday = new Date(Date.now() - DAY_MS).toISOString().slice(0, 10);
+      const day = { date: yesterday, totalCost: 10, cpuCost: 6, memoryCost: 4, networkCost: 0, storageCost: 0 };
+      vi.mocked(useCostData).mockReturnValue({
+        ...returned,
+        data: record ? returned.data : null,
+        dailyCosts: [day],
+        month,
+        monthScope,
+      });
+      render(<CostPanel appName="demo" managedResources={managed} />);
+      fireEvent.click(screen.getByRole('tab', { name: 'Trends' }));
+    }
+
+    it('shows the estimate for a month measured for the application alone', () => {
+      openTrends({ scope: 'application', pods: sharedPods }, 'application');
+
+      expect(screen.getByText('Month-end estimate')).toBeTruthy();
+    });
+
+    it('shows no estimate for a whole-namespace month of a shared namespace, as the Actual costs view shows none', () => {
+      openTrends({ scope: 'namespace', pods: sharedPods }, 'namespace');
+
+      expect(screen.queryByText('Month-end estimate')).toBeNull();
+    });
+
+    it('shows no estimate of a namespace-wide month while the application record has not loaded', () => {
+      openTrends(null, 'namespace');
+
+      expect(screen.queryByText('Month-end estimate')).toBeNull();
+    });
+  });
+
   it('does not flag a full day of data, or a record that predates measuredHours', () => {
     withMeasurementAge(1, 23.9);
     const { unmount } = render(<CostPanel appName="demo" />);

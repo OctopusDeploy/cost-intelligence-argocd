@@ -90,7 +90,7 @@ Daily cost, queried from OpenCost for each day whether or not the application sy
 
 Ranges run from 30 days to a year, this month or last month, or a custom range of up to 365 days. Ranges up to 92 days show daily cost, up to 200 days weekly, and longer ones monthly.
 
-**Month-end estimate** is the figure of the same name on Actual costs: what the month has cost so far plus the rest of the month at the daily run rate, drawn as a dashed line. It shows when the range includes today and the application has history for the month. On a namespace shared with other applications, where the history covers the whole namespace, it is left out, as on Actual costs. A monthly range is titled Cost by month.
+**Month-end estimate** is the figure of the same name on Actual costs: what the month has cost so far plus the rest of the month at the daily run rate, drawn as a dashed line. The daily series and the estimate are fetched separately, so for a moment after a refresh the chart can sit a day behind the figure. It shows when the range includes today and the application has history for the month. On a namespace shared with other applications, where the history covers the whole namespace, it is left out, as on Actual costs. A monthly range is titled Cost by month.
 
 A day with no cost means OpenCost reported nothing for it: the application's pods were not running, or OpenCost no longer had that day when it was first recorded.
 

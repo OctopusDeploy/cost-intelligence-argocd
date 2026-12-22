@@ -8,7 +8,7 @@ interface EstimateDay {
 }
 
 // MonthEstimate is what the chart draws for the rest of the month: the service's own month-end
-// figure, the one the Cost tab and the status panel show, and the run rate it is built from.
+// figure, the one the Actual costs tab and the status panel show, and the run rate it is built from.
 export interface MonthEstimate {
   monthStart: string;
   monthEnd: string;

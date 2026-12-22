@@ -51,4 +51,10 @@ describe('monthEstimate', () => {
     expect(monthEstimate(undefined, '2026-10-18')).toBeNull();
     expect(monthEstimate(october, '2026-11-01')).toBeNull();
   });
+
+  it('has the single day of the run rate when today is the last day of the month', () => {
+    const rate = monthEstimate({ ...october, daysElapsed: 31 }, '2026-10-31')?.rate ?? [];
+
+    expect(rate.map(day => day.date)).toEqual(['2026-10-30', '2026-10-31']);
+  });
 });

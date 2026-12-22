@@ -46,7 +46,7 @@ interface CostTrendProps {
   dailyCosts: DailyCost[] | null;
   // namespace is set when the application shares its namespace: the daily series covers all of it.
   namespace?: string;
-  // month is the calendar month's figures, as the Cost tab shows them; without them there is no month-end estimate.
+  // month is the calendar month's figures, as the Actual costs tab shows them; without them there is no month-end estimate.
   month?: MonthCost | null;
   // range adds the range picker; without it the tab shows dailyCosts as it is.
   range?: RangeView;

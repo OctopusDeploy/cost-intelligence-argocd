@@ -82,13 +82,6 @@ function clean(scaled: number): number {
   return Math.round(scaled * 1e6) / 1e6;
 }
 
-// formatEstimate renders a projected amount: whole dollars from $100, where cents would claim a
-// precision a forecast does not have. Pass the headline figure as reference so the parts of an
-// estimate are rounded like the whole.
-export function formatEstimate(amount: number, reference = amount): string {
-  return formatMoney(amount, 'USD', Math.abs(reference) >= 100 ? 0 : 2);
-}
-
 // formatSignedMoney is formatMoney with an explicit sign, e.g. "+$41.00" or "−$12.50". An amount that
 // rounds to zero cents has no sign.
 export function formatSignedMoney(amount: number, currency = 'USD'): string {

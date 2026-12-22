@@ -29,6 +29,7 @@ export function monthBasis(month: Pick<MonthCost, 'estimated' | 'runRateDays'>):
 export function monthEstimateBasis(month: Pick<MonthCost, 'estimated' | 'runRateDays'>): string {
   if (month.estimated) return 'From the first hours of data';
   const days = month.runRateDays;
+  if (days < 1) return 'From the data so far';
   if (days === 1) return 'From the last complete day';
   return `From the last ${days} days' average`;
 }

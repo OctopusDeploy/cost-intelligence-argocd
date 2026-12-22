@@ -5,7 +5,6 @@ import {
   formatCores,
   formatDay,
   formatDayIn,
-  formatEstimate,
   formatHours,
   formatKmDriven,
   formatMillicores,
@@ -190,14 +189,6 @@ describe('formatDayIn', () => {
   it('names the year only when the span crosses one', () => {
     expect(formatDayIn('2026-09-02', { from: '2026-01-01', to: '2026-12-31' })).toBe('Sep 2');
     expect(formatDayIn('2026-09-02', { from: '2025-10-04', to: '2026-10-03' })).toBe('Sep 2, 2026');
-  });
-});
-
-describe('formatEstimate', () => {
-  it('drops the cents from $100, following the reference figure', () => {
-    expect(formatEstimate(447.36)).toBe('$447');
-    expect(formatEstimate(99.5)).toBe('$99.50');
-    expect(formatEstimate(23.4, 447.36)).toBe('$23');
   });
 });
 
