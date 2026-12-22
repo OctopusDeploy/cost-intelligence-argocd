@@ -160,6 +160,7 @@ export const ChargebackView: React.FC<Props> = ({ namespaces }) => {
                 {ns.namespace}
               </option>
             ))}
+            {namespace && !namespaces.some(ns => ns.namespace === namespace) && <option value={namespace}>{namespace}</option>}
           </select>
         </Field>
       </div>

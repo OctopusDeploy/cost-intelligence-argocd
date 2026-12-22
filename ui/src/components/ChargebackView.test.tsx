@@ -79,6 +79,17 @@ describe('ChargebackView controls', () => {
     expect((screen.getByLabelText('Namespace') as HTMLSelectElement).value).toBe('argocd');
   });
 
+  it('keeps a namespace a link names selectable when the list does not have it', () => {
+    window.history.replaceState(null, '', '/cost-intelligence?costTab=chargeback&costScope=eu-only');
+
+    render(<ChargebackView namespaces={namespaces} />);
+
+    const select = screen.getByLabelText('Namespace') as HTMLSelectElement;
+    expect(select.value).toBe('eu-only');
+    expect(Array.from(select.options).map(o => o.value)).toContain('eu-only');
+    expect(lastQuery()).toEqual({ labelKey: 'team', namespace: 'eu-only' });
+  });
+
   it('puts the grouping in the URL without stacking up Back steps', () => {
     render(<ChargebackView namespaces={namespaces} />);
     const before = window.history.length;
