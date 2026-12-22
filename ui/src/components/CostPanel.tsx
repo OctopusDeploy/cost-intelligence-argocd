@@ -14,7 +14,7 @@ import { useUrlState } from '../hooks/useUrlState';
 import { useTokens } from '../theme/tokens';
 import { AppContext, CostData, DailyCost } from '../utils/api';
 import { ownHistory, sharedNamespace } from '../utils/costInsights';
-import { utcDay } from '../utils/forecast';
+import { utcDay } from '../utils/monthEstimate';
 import { formatDay, formatHours, isPartialMeasurement } from '../utils/format';
 import { ManagedResource } from '../utils/ownership';
 import { queryRange } from '../utils/ranges';
@@ -102,6 +102,7 @@ export const CostPanel: React.FC<CostPanelProps> = ({ appName, appCtx, managedRe
             loading={loading}
             error={error}
             dailyCosts={dailyCosts}
+            month={month}
             namespace={data && data.scope !== 'application' ? sharedNamespace(data, managedResources)?.namespace : undefined}
             range={{ ...trendRange, ...rangeData }}
           />

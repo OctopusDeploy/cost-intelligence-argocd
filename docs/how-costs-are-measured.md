@@ -7,7 +7,7 @@ What the figures on an application's **Cost Intelligence** tab mean, where they 
 After each successful sync, the service asks OpenCost what the application cost over the previous 24 hours and stores the result. The tab shows the latest measurement, and its header says when it was taken.
 
 - **Monthly figures** are projected onto a 30-day month from the hours OpenCost has data for. With less than a day of data, as for a new application, the header says "Projected from N hours of data". Less than 5 minutes of data is too little to project from, so a new application is first measured once OpenCost has 5 minutes of data for its namespace.
-- **A job that has ended.** A pod that no longer runs at the end of the 24 hours is projected from the whole window, not from its own run time: the window is taken as a day of the job's pattern, so a job that runs once a day shows 30 runs a month. A job that ran once shows more than it will cost. The month's real cost, from the first of the month, is in the **This month** figure below.
+- **A job that has ended.** A pod that no longer runs at the end of the 24 hours is projected from the whole window, not from its own run time: the window is taken as a day of the job's pattern, so a job that runs once a day shows 30 runs a month. A job that ran once shows more than it will cost. The month's real cost, from the first of the month, is in the **Month so far** figure below.
 - **Kubecost's adjustments.** Kubecost reconciles its estimates with the cloud bill and reports the correction beside each cost (`cpuCostAdjustment`, `networkCostAdjustment`, ...). The service adds them to the costs they adjust, so the figures match Kubecost's own.
 - **A sync shows in full a day later.** A measurement covers the 24 hours before it, so the one taken right after a sync mostly reflects the previous version. The Trends tab shows the change from the next day on.
 - **Measured at install.** An application without a measurement when the service starts is measured then, without waiting for a sync. Its next sync measures it again.
@@ -50,7 +50,8 @@ An application with thousands of short-lived pods, such as CI jobs, lists them g
 | Figure | Meaning |
 |---|---|
 | Monthly cost | The application's Kubernetes cost per month, plus its [cloud services estimate](installation.md#optional-cloud-service-costs) when CI pushes one. |
-| This month | The calendar month (UTC), which is what the cloud bill covers: the large figure is the month projected, the detail what the application has cost so far. Both come from the [daily history](#trends), so pods that no longer exist count. Shown once there is history. The day an application with an always-on workload (Deployment, StatefulSet, DaemonSet, Rollout) was created covers only the hours it ran, so it is not counted as a whole day: until the application has its first whole day, the projection extrapolates the cost recorded so far from the hours it covers, spread over at least six, and is marked as an estimate. An application with only Jobs, CronJobs or ephemeral pods has no such start, so its first day counts as a whole one; an hourly CronJob created in the afternoon is therefore projected too low for a few days. |
+| Month so far | The calendar month (UTC), which is what the cloud bill covers: what the application has cost since the 1st, today included. It comes from the [daily history](#trends), so pods that no longer exist count. Shown once there is history. |
+| Month-end estimate | The month at its end, from the same history: the days so far plus the days left at the average daily cost of the last 7 complete days (fewer for a young application, and the detail says so). Trends shows the same figure under the same name. The day an application with an always-on workload (Deployment, StatefulSet, DaemonSet, Rollout) was created covers only the hours it ran, so it is not counted as a whole day: until the application has its first whole day, the projection extrapolates the cost recorded so far from the hours it covers, spread over at least six, and is marked as an estimate. An application with only Jobs, CronJobs or ephemeral pods has no such start, so its first day counts as a whole one; an hourly CronJob created in the afternoon is therefore projected too low for a few days. |
 | Since last sync | The change in Kubernetes cost from the measurement at the previous sync. Empty for a measurement at install, which has no sync to compare with. |
 | Idle spend | The part of the monthly CPU and memory cost paid for requested capacity the pods did not use: per pod, `cost x (request - usage) / request`, and nothing for a pod using at least its request. |
 | Pricing | Whether OpenCost prices resources with your cloud provider's prices (Real) or public list prices (Estimated). Unknown when the service cannot ask OpenCost. |
@@ -83,19 +84,19 @@ The monthly cost per workload, with its CPU, memory, total and share of the tota
 
 ## Trends
 
-![Trends: daily cost for this month with a month-end forecast](images/trends.webp)
+![Trends: daily cost for this month with a month-end estimate](images/trends.webp)
 
-Daily cost, queried from OpenCost for each day whether or not the application synced. The service stores each finished day, so the history outlives OpenCost's own retention, for 400 days by default ([`costIntelligence.dailyHistoryDays`](configuration.md#backend); `0` turns recording off). Today is still being measured, so it is left out of the averages and the trend.
+Daily cost, queried from OpenCost for each day whether or not the application synced. The service stores each finished day, so the history outlives OpenCost's own retention, for 400 days by default ([`costIntelligence.dailyHistoryDays`](configuration.md#backend); `0` turns recording off). Today is still being measured, so it is left out of the averages and the run rate.
 
 Ranges run from 30 days to a year, this month or last month, or a custom range of up to 365 days. Ranges up to 92 days show daily cost, up to 200 days weekly, and longer ones monthly.
 
-**Month-end forecast** is what the month has cost so far plus a straight-line trend of the last 30 days to the end of the month. It needs 7 complete days of data and shows when the range includes today.
+**Month-end estimate** is the figure of the same name on Actual costs: what the month has cost so far plus the rest of the month at the daily run rate, drawn as a dashed line. It shows when the range includes today and the application has history for the month. On a namespace shared with other applications, where the history covers the whole namespace, it is left out, as on Actual costs. A monthly range is titled Cost by month.
 
 A day with no cost means OpenCost reported nothing for it: the application's pods were not running, or OpenCost no longer had that day when it was first recorded.
 
 Kubecost keeps hourly data for a few days, then one entry per day, then one per month. An entry covering more than a day is skipped and not stored as one day's cost, so the recorded history reaches back as far as Kubecost keeps daily data.
 
-**This month** (on Actual costs) is the calendar month in UTC. What it has cost so far is the sum of the recorded days from the 1st, today included. The month is projected as the days so far, plus today and the days left at the average daily cost of the last 7 complete days. A day with no cost counts as zero in that average, so a job that ran once in the week is a seventh of a day's cost, and it starts no earlier than the application's first recorded day. An application with no history shows no This month figure.
+**Month so far** and **Month-end estimate** (on Actual costs and Trends) are the calendar month in UTC. What it has cost so far is the sum of the recorded days from the 1st, today included. The month is projected as the days so far, plus today and the days left at the average daily cost of the last 7 complete days. A day with no cost counts as zero in that average, so a job that ran once in the week is a seventh of a day's cost, and it starts no earlier than the application's first recorded day. An application with no history shows neither figure. The status panel gives both in one line: the month so far and the estimate at month end.
 
 <!-- The plugin links to this heading. Do not rename or move it without a redirect. -->
 ## Applications on another cluster

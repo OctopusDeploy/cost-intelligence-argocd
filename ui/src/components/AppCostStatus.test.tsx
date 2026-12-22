@@ -59,12 +59,12 @@ describe('AppCostStatus', () => {
     try {
       costData.month = month;
       const usual = render(<AppCostStatus application={application} />);
-      expect(screen.getByText('$4.00 so far this month, $120.00 projected').title).toContain('the last 7 days');
+      expect(screen.getByText('$4.00 so far this month, $120.00 estimated at month end').title).toContain('the last 7 days');
       usual.unmount();
 
       costData.month = { ...month, runRateDays: 0, estimated: true };
       render(<AppCostStatus application={application} />);
-      const line = screen.getByText('$4.00 so far this month, $120.00 projected (early figure)');
+      const line = screen.getByText('$4.00 so far this month, $120.00 estimated at month end (early figure)');
       expect(line.title).toContain('projected from the first hours of data, an early figure');
       expect(line.title).not.toContain('7 days');
     } finally {
@@ -101,7 +101,7 @@ describe('AppCostStatus', () => {
       costData.monthScope = 'namespace';
       try {
         render(<AppCostStatus application={ownedBy('web', 'db')} />);
-        expect(screen.getByText('$40.00 so far this month, $120.00 projected')).toBeTruthy();
+        expect(screen.getByText('$40.00 so far this month, $120.00 estimated at month end')).toBeTruthy();
       } finally {
         costData.month = null;
         costData.monthScope = null;

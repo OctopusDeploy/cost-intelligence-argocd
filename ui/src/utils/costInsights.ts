@@ -25,6 +25,14 @@ export function monthBasis(month: Pick<MonthCost, 'estimated' | 'runRateDays'>):
   return { sentence: 'projected at the average daily cost of the last 7 days', label: null };
 }
 
+// monthEstimateBasis is the short form of monthBasis for the detail under a month-end estimate.
+export function monthEstimateBasis(month: Pick<MonthCost, 'estimated' | 'runRateDays'>): string {
+  if (month.estimated) return 'From the first hours of data';
+  const days = month.runRateDays;
+  if (days === 1) return 'From the last complete day';
+  return `From the last ${days} days' average`;
+}
+
 // measuredAtInstall reports whether a record was measured when the service started rather than after a
 // sync. Such a record is never the baseline of a change since the last sync.
 export const measuredAtInstall = (record: CostData) => record.measuredOn === 'install';

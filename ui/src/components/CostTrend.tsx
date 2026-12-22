@@ -7,10 +7,10 @@ import { ErrorNotice, Notice } from './Notice';
 import { PeriodChart } from './PeriodChart';
 import { StatStrip } from './StatStrip';
 import { cardStyle, Tokens, useTokens } from '../theme/tokens';
-import { DailyCost } from '../utils/api';
+import { DailyCost, MonthCost } from '../utils/api';
 import { summarizeDaily } from '../utils/dailyStats';
-import { forecastMonthEnd, MIN_TREND_DAYS, utcDay } from '../utils/forecast';
-import { formatDay, formatDayIn, formatEstimate, formatMoney, pluralize, roundColumns, roundParts, sumRounded } from '../utils/format';
+import { monthEstimate, utcDay } from '../utils/monthEstimate';
+import { formatDay, formatDayIn, formatMoney, pluralize, roundColumns, roundParts, sumRounded } from '../utils/format';
 import {
   bucketDays,
   completeDays,
@@ -42,24 +42,26 @@ export interface RangeView {
 interface CostTrendProps {
   loading: boolean;
   error: string | null;
-  // dailyCosts is the last 30 days: what the forecast is fitted to, and the 30-day range's data.
+  // dailyCosts is the last 30 days: the 30-day range's data.
   dailyCosts: DailyCost[] | null;
   // namespace is set when the application shares its namespace: the daily series covers all of it.
   namespace?: string;
+  // month is the calendar month's figures, as the Cost tab shows them; without them there is no month-end estimate.
+  month?: MonthCost | null;
   // range adds the range picker; without it the tab shows dailyCosts as it is.
   range?: RangeView;
 }
 
 const TITLE_ID = 'cost-intel-daily-title';
 const CUSTOM_ID = 'cost-intel-custom-range';
-const TITLES = { day: 'Daily cost', week: 'Weekly cost', month: 'Monthly cost' };
+const TITLES = { day: 'Daily cost', week: 'Weekly cost', month: 'Cost by month' };
 
 // noDataReason explains days without cost data. The service records every day OpenCost reports, so
 // a missing day predates the pods, or was gone from OpenCost's Prometheus before recording began.
 const noDataReason = (namespace?: string) =>
   `This ${namespace ? 'namespace' : 'app'}\u2019s pods had not run yet, or OpenCost no longer had those days to record.`;
 
-export const CostTrendComponent: React.FC<CostTrendProps> = ({ loading, error, dailyCosts, namespace, range }) => {
+export const CostTrendComponent: React.FC<CostTrendProps> = ({ loading, error, dailyCosts, namespace, month, range }) => {
   const t = useTokens();
   const [view, setView] = useState<'chart' | 'table'>('chart');
 
@@ -72,7 +74,6 @@ export const CostTrendComponent: React.FC<CostTrendProps> = ({ loading, error, d
   const today = utcDay(now);
   // The tab's own series is the last 30 days, asked for from this day.
   const recentFrom = presetRange('30d', today).from;
-  const forecast = forecastMonthEnd(recent, recentFrom, now);
 
   // The range on screen, and its series: the tab's own for the last 30 days, else fetched for it.
   const ownSeries = !range || range.id === '30d';
@@ -83,7 +84,7 @@ export const CostTrendComponent: React.FC<CostTrendProps> = ({ loading, error, d
   const inRange = (series ?? []).filter(day => day.date >= shown.from && day.date <= shown.to);
   const data = fromFirstCost(inRange);
   const reachesToday = !range || includesToday(shown, today);
-  const showForecast = reachesToday ? forecast : null;
+  const estimate = reachesToday ? monthEstimate(month, today) : null;
   const unit = range ? granularity(shown, range.weeklyOnly) : 'day';
   // Today is still being measured, and so was the first day measured, so either would read as the
   // cheapest day: the per-day figures leave them out, while the total, which is money already
@@ -92,13 +93,9 @@ export const CostTrendComponent: React.FC<CostTrendProps> = ({ loading, error, d
   const summary = summarizeDaily(complete.length > 0 ? complete : data);
   // The sum of the days as the table lists them, so the table adds up to it.
   const total = sumRounded(data.map(day => day.totalCost));
-  // Rounded as the forecast is shown, so what is spent and what is projected add up to it.
-  const [spent, projected] = showForecast
-    ? roundParts([showForecast.spent, showForecast.projected], showForecast.total, Math.abs(showForecast.total) >= 100 ? 0 : 2)
-    : [0, 0];
-  // Without a forecast, say how many more days of data it needs, so its absence is not a mystery.
-  const daysToForecast = forecast || !reachesToday ? 0 : MIN_TREND_DAYS - completeDays(recent, today, recentFrom).length;
-  const axisTo = showForecast && showForecast.monthEnd > shown.to ? showForecast.monthEnd : shown.to;
+  // Rounded as the estimate is shown, so what is spent and what is to come add up to it.
+  const [spent, toCome] = estimate ? roundParts([estimate.spent, estimate.total - estimate.spent], estimate.total, 2) : [0, 0];
+  const axisTo = estimate && estimate.monthEnd > shown.to ? estimate.monthEnd : shown.to;
   // The days there can be data for; a span crossing a year names the year with each day.
   const shownDays = queryRange(shown, today);
   const dayName = (day: string) => formatDayIn(day, shownDays);
@@ -120,12 +117,12 @@ export const CostTrendComponent: React.FC<CostTrendProps> = ({ loading, error, d
               value: formatMoney(total),
               detail: `${dayName(data[0].date)} – ${dayName(data[data.length - 1].date)}`,
             },
-            ...(showForecast
+            ...(estimate
               ? [
                   {
-                    label: 'Month-end forecast',
-                    value: formatEstimate(showForecast.total),
-                    detail: `${formatEstimate(spent, showForecast.total)} so far + ${formatEstimate(projected, showForecast.total)} projected`,
+                    label: 'Month-end estimate',
+                    value: formatMoney(estimate.total),
+                    detail: `${formatMoney(spent)} so far + ${formatMoney(toCome)} to come`,
                   },
                 ]
               : []),
@@ -191,19 +188,13 @@ export const CostTrendComponent: React.FC<CostTrendProps> = ({ loading, error, d
                 dailyCosts={inRange}
                 today={today}
                 from={range ? shown.from : undefined}
-                to={range ? (showForecast ? axisTo : queryRange(shown, today).to) : undefined}
-                forecast={showForecast}
+                to={range ? (estimate ? axisTo : queryRange(shown, today).to) : undefined}
+                estimate={estimate}
               />
             ) : (
               <PeriodChart buckets={bucketDays(inRange, shown, unit, today, data[0].date)} unit={unit} />
             )}
           </>
-        )}
-        {daysToForecast > 0 && (
-          <p style={{ margin: '12px 0 0', fontSize: '12px', color: t.textMuted }}>
-            A month-end forecast appears after {MIN_TREND_DAYS} complete days of cost data,{' '}
-            {pluralize(daysToForecast, 'more day')} to go.
-          </p>
         )}
       </section>
     </div>

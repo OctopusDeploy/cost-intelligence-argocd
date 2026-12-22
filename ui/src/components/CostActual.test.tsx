@@ -125,18 +125,29 @@ describe('CostActual', () => {
     });
   });
 
-  it('says when the month is projected from fewer than 7 days, or from the first hours of data', () => {
+  it('shows the month so far and the month-end estimate under the names the other tabs use', () => {
+    // The same month figures as the status panel and the Trends tab test: $43.60 so far, $106.00 at month end.
+    const month = { month: '2026-11', toDate: 43.6, projected: 106, dailyRunRate: 4, runRateDays: 7, daysElapsed: 15, daysInMonth: 30 };
+    render(<CostActual data={fixture()} trend={null} loading={false} error={null} month={month} />);
+
+    expect(stat('Month so far')).toEqual({ value: '$43.60', detail: 'Day 15 of 30, today included' });
+    expect(stat('Month-end estimate')).toEqual({ value: '$106.00', detail: "From the last 7 days' average" });
+    expect(screen.queryByText('This month', { selector: 'dt' })).toBeNull();
+  });
+
+  it('says when the month-end estimate rests on fewer than 7 days, or on the first hours of data', () => {
     const month = { month: '2026-11', toDate: 12, projected: 360, dailyRunRate: 12, runRateDays: 7, daysElapsed: 9, daysInMonth: 30 };
-    const monthStat = (overrides: object) => {
+    const estimateDetail = (overrides: object) => {
       const { unmount } = render(<CostActual data={fixture()} trend={null} loading={false} error={null} month={{ ...month, ...overrides }} />);
-      const result = stat('This month');
+      const result = stat('Month-end estimate').detail;
       unmount();
       return result;
     };
 
-    expect(monthStat({}).detail).toBe('$12.00 so far, day 9 of 30');
-    expect(monthStat({ runRateDays: 3 }).detail).toBe('$12.00 so far, day 9 of 30 · 3-day rate');
-    expect(monthStat({ runRateDays: 0, estimated: true }).detail).toBe('$12.00 so far, day 9 of 30 · early figure');
+    expect(estimateDetail({})).toBe("From the last 7 days' average");
+    expect(estimateDetail({ runRateDays: 3 })).toBe("From the last 3 days' average");
+    expect(estimateDetail({ runRateDays: 1 })).toBe('From the last complete day');
+    expect(estimateDetail({ runRateDays: 0, estimated: true })).toBe('From the first hours of data');
   });
 
   it('summarises cost, change, idle spend and pricing', () => {
