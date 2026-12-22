@@ -106,12 +106,30 @@ func acquireLock(ctx context.Context, db *sql.DB, name string) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to open a session for lock %q: %w", name, err)
 	}
-	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1, hashtext($2))`, lockClass, name); err != nil {
-		closeSession(conn)
-		return nil, fmt.Errorf("failed to take lock %q: %w", name, err)
+	// The wait is a poll of pg_try_advisory_lock, not one blocking pg_advisory_lock. A blocked call is a
+	// statement that stays open, and CREATE INDEX CONCURRENTLY waits for every open statement of the other
+	// sessions: the replica holding this lock while it builds an index would wait for the replicas queued
+	// behind it, which wait for the lock, and none would ever finish.
+	for {
+		var held bool
+		if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1, hashtext($2))`, lockClass, name).Scan(&held); err != nil {
+			closeSession(conn)
+			return nil, fmt.Errorf("failed to take lock %q: %w", name, err)
+		}
+		if held {
+			return func() { closeSession(conn) }, nil
+		}
+		select {
+		case <-ctx.Done():
+			closeSession(conn)
+			return nil, fmt.Errorf("failed to take lock %q: %w", name, ctx.Err())
+		case <-time.After(lockPollInterval):
+		}
 	}
-	return func() { closeSession(conn) }, nil
 }
+
+// lockPollInterval is how often a replica waiting for a lock tries it again.
+const lockPollInterval = 100 * time.Millisecond
 
 // closeSession closes the connection rather than returning it to the pool: ending the session releases
 // every lock it holds, including one a cancelled wait may have taken anyway.

@@ -1338,6 +1338,8 @@ VALUES ('old', 'web', 'argocd', '2026-10-01 10:00:00', '2026-10-01 10:05:00', 1)
 	var cluster string
 	require.NoError(t, db.QueryRowContext(context.Background(), "SELECT cluster FROM cost_actuals WHERE id = 'old'").Scan(&cluster))
 	assert.Empty(t, cluster, "an existing record has no cluster")
+	assert.NotContains(t, indexNames(t, db), "idx_cost_actuals_cluster_deployment_namespace",
+		"the index is built by migration 013, so adding the column does not hold the table while it builds")
 	exec(t, db, `INSERT INTO cost_actuals (id, application_name, application_namespace, sync_timestamp, measured_at, total_monthly_cost, cluster)
 VALUES ('new', 'api', 'argocd', '2026-10-02 10:00:00', '2026-10-02 10:00:00', 1, 'eu')`)
 
@@ -1345,6 +1347,69 @@ VALUES ('new', 'api', 'argocd', '2026-10-02 10:00:00', '2026-10-02 10:00:00', 1,
 	var count int
 	require.NoError(t, db.QueryRowContext(context.Background(), "SELECT count(*) FROM cost_actuals").Scan(&count))
 	assert.Equal(t, 2, count, "down keeps every record")
+}
+
+func TestMigration013_BuildsTheClusterIndexAndDownDropsIt(t *testing.T) {
+	db, m := newDatabaseAt(t, 12)
+	exec(t, db, `INSERT INTO cost_actuals (id, application_name, application_namespace, sync_timestamp, measured_at, total_monthly_cost)
+VALUES ('old', 'web', 'argocd', '2026-10-01 10:00:00', '2026-10-01 10:05:00', 1)`)
+
+	require.NoError(t, m.Migrate(13))
+	assert.Contains(t, indexNames(t, db), "idx_cost_actuals_cluster_deployment_namespace")
+	var valid bool
+	require.NoError(t, db.QueryRowContext(context.Background(),
+		`SELECT indisvalid FROM pg_index WHERE indexrelid = 'idx_cost_actuals_cluster_deployment_namespace'::regclass`).Scan(&valid))
+	assert.True(t, valid)
+	version, dirty := schemaVersion(t, db)
+	assert.Equal(t, uint(13), version)
+	assert.False(t, dirty)
+
+	require.NoError(t, m.Migrate(12))
+	assert.NotContains(t, indexNames(t, db), "idx_cost_actuals_cluster_deployment_namespace")
+}
+
+// A database that already has the index, from a build of 0.3.0 that created it in migration 011, keeps it.
+func TestMigration013_IndexAlreadyThere_IsLeftAlone(t *testing.T) {
+	db, m := newDatabaseAt(t, 12)
+	exec(t, db, `CREATE INDEX idx_cost_actuals_cluster_deployment_namespace ON cost_actuals (cluster, deployment_namespace, measured_at DESC)`)
+
+	require.NoError(t, m.Migrate(13))
+
+	version, dirty := schemaVersion(t, db)
+	assert.Equal(t, uint(13), version)
+	assert.False(t, dirty)
+}
+
+// The point of building the index concurrently: a sync that records its cost while the index builds is not
+// held up. The build waits for the transaction open before it, and the write goes through meanwhile.
+func TestMigration013_WritesProceedWhileTheIndexBuilds(t *testing.T) {
+	db, m := newDatabaseAt(t, 12)
+	ctx := context.Background()
+
+	open, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = open.Rollback() })
+	_, err = open.ExecContext(ctx, `INSERT INTO cost_actuals (id, application_name, application_namespace, sync_timestamp, measured_at, total_monthly_cost)
+VALUES ('open', 'web', 'argocd', now(), now(), 1)`)
+	require.NoError(t, err)
+
+	built := make(chan error, 1)
+	go func() { built <- m.Migrate(13) }()
+	require.Eventually(t, func() bool {
+		var n int
+		err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND query ILIKE '%CREATE INDEX CONCURRENTLY%' AND wait_event_type IS NOT NULL`).Scan(&n)
+		return err == nil && n == 1
+	}, 10*time.Second, 50*time.Millisecond, "the build is running and waiting for the open transaction")
+
+	write, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, err = db.ExecContext(write, `INSERT INTO cost_actuals (id, application_name, application_namespace, sync_timestamp, measured_at, total_monthly_cost)
+VALUES ('during', 'api', 'argocd', now(), now(), 1)`)
+	require.NoError(t, err, "a write is not blocked by the build")
+
+	require.NoError(t, open.Commit())
+	require.NoError(t, <-built)
+	assert.Contains(t, indexNames(t, db), "idx_cost_actuals_cluster_deployment_namespace")
 }
 
 // ---- Starting on a database a newer release migrated ----
@@ -1490,8 +1555,8 @@ func mustLatestMigrationVersion(t *testing.T) uint {
 	return v
 }
 
-func TestMigration012And011_Down_ReturnToTheVersion10Schema(t *testing.T) {
-	db, m := newDatabaseAt(t, 12)
+func TestMigration013To011_Down_ReturnToTheVersion10Schema(t *testing.T) {
+	db, m := newDatabaseAt(t, 13)
 
 	require.NoError(t, m.Migrate(10))
 
@@ -1504,4 +1569,5 @@ func TestMigration012And011_Down_ReturnToTheVersion10Schema(t *testing.T) {
 			"SELECT count(*) FROM information_schema.columns WHERE table_name = $1 AND column_name = $2", c.table, c.column).Scan(&n))
 		assert.Zero(t, n, "%s.%s is dropped", c.table, c.column)
 	}
+	assert.NotContains(t, indexNames(t, db), "idx_cost_actuals_cluster_deployment_namespace")
 }

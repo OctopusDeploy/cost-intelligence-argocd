@@ -123,7 +123,7 @@ All of this depends on nothing else being able to reach the API. The chart's Net
 
 ## Extending it
 
-The rest of the service talks to storage through an interface and never to PostgreSQL directly, so another backend can be added behind it. Schema changes are numbered up and down migrations, which the API applies when it starts.
+The rest of the service talks to storage through an interface and never to PostgreSQL directly, so another backend can be added behind it. Schema changes are numbered up and down migrations, which the API applies when it starts. An index on a table that grows with every sync is built with `CREATE INDEX CONCURRENTLY`, so syncs keep recording while it builds. PostgreSQL refuses that statement inside a transaction and the migration tool sends a file as one transaction, so such a migration is a file of its own with that one statement (a test checks it). For the same reason a replica waits for the migration lock by trying it every 100 ms instead of blocking on it: a blocked wait is an open statement, which the concurrent build waits for, and the replica holding the lock would wait for the replicas queued behind it.
 
 Supporting an IaC cost tool other than Infracost means adding a parser that turns its output into the service's cloud estimate and accepting the tool's name as a source on the estimate route. Storage and the UI already carry the source through.
 
