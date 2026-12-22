@@ -344,6 +344,9 @@ export interface AppWaste {
   applicationNamespace: string;
   applicationName: string;
   deploymentNamespace: string;
+  // cluster is the cluster the application was measured in, in the cost backend's name. Absent when the
+  // backend measures a single cluster, and for costs stored before it was recorded.
+  cluster?: string;
   measuredAt: string;
   monthlyCost: number;
   cpuCost: number;

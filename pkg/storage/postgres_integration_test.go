@@ -1063,6 +1063,10 @@ func TestListLatestActuals_OneRecordPerApplication(t *testing.T) {
 		ID: "api-1", ApplicationName: "api", ApplicationNamespace: "argocd", DeploymentNamespace: "api",
 		SyncTimestamp: now, MeasuredAt: now, App: &models.AppMeasurement{Controllers: controllers},
 	}))
+	require.NoError(t, testStorage.SaveActual(ctx, &models.CostActual{
+		ID: "hub-1", ApplicationName: "loki", ApplicationNamespace: "argocd", DeploymentNamespace: "monitoring",
+		Cluster: "eks-eu", SyncTimestamp: now, MeasuredAt: now,
+	}))
 	// Unreachable: no request can name an Application without a namespace.
 	require.NoError(t, testStorage.SaveActual(ctx, &models.CostActual{
 		ID: "orphan", ApplicationName: "lost", DeploymentNamespace: "lost", SyncTimestamp: now, MeasuredAt: now,
@@ -1075,8 +1079,10 @@ func TestListLatestActuals_OneRecordPerApplication(t *testing.T) {
 	for _, actual := range got {
 		byApp[actual.ApplicationNamespace+":"+actual.ApplicationName] = actual
 	}
-	require.Len(t, byApp, 3)
-	assert.Len(t, got, 3)
+	require.Len(t, byApp, 4)
+	assert.Len(t, got, 4)
+	assert.Equal(t, "eks-eu", byApp["argocd:loki"].Cluster, "the cluster a record was measured in comes with it")
+	assert.Empty(t, byApp["argocd:api"].Cluster)
 	assert.Equal(t, "web-a2", byApp["team-a:web"].DeploymentNamespace, "an application's latest record wins")
 	assert.Nil(t, byApp["team-a:web"].App)
 	require.NotNil(t, byApp["argocd:api"].App)

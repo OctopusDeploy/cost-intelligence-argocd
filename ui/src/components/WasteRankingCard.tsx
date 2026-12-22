@@ -6,6 +6,7 @@ import { cardStyle, Tokens, useTokens } from '../theme/tokens';
 import { AppWaste } from '../utils/api';
 import { formatMoney, formatRelativeTime, isStale, pluralize } from '../utils/format';
 import { NAME_COLUMN, SPACER_COLUMN } from '../utils/layout';
+import { namespaceKey } from '../utils/namespaceKey';
 import { WasteTotal, wasteTable } from '../utils/waste';
 
 // Rank, application, idle, share of its cost, CPU saving, measured, then a spacer (see NAME_COLUMN).
@@ -15,6 +16,9 @@ const TITLE_ID = 'cost-intel-waste-title';
 
 const appLink = (app: AppWaste) =>
   `/applications/${encodeURIComponent(app.applicationNamespace)}/${encodeURIComponent(app.applicationName)}?view=Cost+Intelligence`;
+
+// The key of the namespace an application runs in: its cluster and name, as the Namespaces tab selects one.
+const appNamespaceKey = (app: AppWaste) => namespaceKey({ namespace: app.deploymentNamespace, cluster: app.cluster });
 
 // The saving is rounded to whole dollars, as the application's tab rounds it.
 export const saving = (amount: number) => `~${formatMoney(amount, 'USD', 0)}`;
@@ -28,7 +32,7 @@ interface Props {
   noPods: number;
   // action sits at the card's top right, such as the namespace filter.
   action?: React.ReactNode;
-  // listedNamespaces are the namespaces the Namespaces tab can open; only they are links.
+  // listedNamespaces are the keys of the namespaces the Namespaces tab can open (a cluster and a name); only they are links.
   listedNamespaces: ReadonlySet<string>;
   onSelectNamespace: (namespace: string) => void;
 }
@@ -179,12 +183,12 @@ const WasteTableView: React.FC<TableProps> = ({ table, listedNamespaces, onSelec
                   {app.applicationNamespace} · deploys to{' '}
                   {/* A namespace the Namespaces tab doesn't list yet, such as one measured since it last
                       refreshed, would open another namespace there, so it is not a link. */}
-                  {listedNamespaces.has(app.deploymentNamespace) ? (
+                  {listedNamespaces.has(appNamespaceKey(app)) ? (
                     <button
                       type="button"
                       aria-label={`Show namespace ${app.deploymentNamespace}`}
                       title={`Show namespace ${app.deploymentNamespace}`}
-                      onClick={() => onSelectNamespace(app.deploymentNamespace)}
+                      onClick={() => onSelectNamespace(appNamespaceKey(app))}
                       style={namespaceChip(t)}
                     >
                       {app.deploymentNamespace}
