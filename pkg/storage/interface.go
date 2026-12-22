@@ -83,7 +83,7 @@ type CostStorage interface {
 	ListCloudEstimates(ctx context.Context) ([]models.AppCloudEstimate, error)
 
 	// ListLatestActuals returns each application's most recent cost record. Only ApplicationNamespace,
-	// ApplicationName, DeploymentNamespace, MeasuredAt and App are populated.
+	// ApplicationName, DeploymentNamespace, Cluster, MeasuredAt and App are populated.
 	ListLatestActuals(ctx context.Context) ([]models.CostActual, error)
 
 	// SaveDailyCosts stores an application's cost for each of days (UTC dates), measured in
