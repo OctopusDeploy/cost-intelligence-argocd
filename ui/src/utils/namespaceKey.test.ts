@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findNamespace, namespaceKey, splitNamespaceKey } from './namespaceKey';
+import { findNamespace, namespaceKey, namespacesOf, splitNamespaceKey } from './namespaceKey';
 
 describe('namespace keys', () => {
   it('are the bare name without a cluster, and cluster/name with one', () => {
@@ -20,5 +20,16 @@ describe('namespace keys', () => {
     expect(findNamespace(list, 'eks-b/monitoring')).toBe(list[1]);
     expect(findNamespace(list, 'monitoring')).toBe(list[0]);
     expect(findNamespace(list, 'eks-c/monitoring')).toBeUndefined();
+  });
+
+  it('keep the namespaces of one cluster, by where each was measured or else where its applications run', () => {
+    const list = [
+      { namespace: 'monitoring', cluster: 'eks-a' },
+      { namespace: 'monitoring', cluster: 'eks-b' },
+      { namespace: 'old-a', clusters: ['eks-a'] },
+      { namespace: 'old-b', clusters: ['eks-b'] },
+      { namespace: 'unknown' },
+    ];
+    expect(namespacesOf(list, 'eks-a').map(namespaceKey)).toEqual(['eks-a/monitoring', 'old-a', 'unknown']);
   });
 });

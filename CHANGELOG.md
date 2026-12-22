@@ -51,6 +51,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 ### Fixed
 
 - Kubecost's cost adjustments (`cpuCostAdjustment`, `networkCostAdjustment`, ...) are added to the costs they adjust. Kubecost reconciles with the cloud bill and reports the correction beside each cost, so a pod's $2.99 of network cost the provider never charged was projected as it was.
+- With several clusters and "All clusters" picked, the Chargeback namespace filter lists only the namespaces of the cluster Chargeback reads, each once. It listed every cluster's namespaces, so a name two clusters share appeared twice, and picking a namespace only another cluster has queried this cluster for it.
 - A daily-history entry that covers more than a day (Kubecost keeps one entry per month for old data) is skipped, and no longer stored as the cost of its first day.
 
 - The pods of a CloudNativePG `Cluster` are counted in the application that declares it. Argo CD lists the Cluster, which owns its pods directly, and it was not one of the kinds whose pods make up an application's cost.

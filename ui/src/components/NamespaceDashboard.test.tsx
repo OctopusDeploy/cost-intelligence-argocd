@@ -541,6 +541,25 @@ describe('NamespaceDashboard', () => {
       expect(new URLSearchParams(window.location.search).get('costNs')).toBe('eks-eu/monitoring');
     });
 
+    it('lists on the Chargeback tab only the namespaces of the cluster it reads, each once, while all clusters are shown', () => {
+      window.history.replaceState(null, '', '/cost-intelligence?costTab=chargeback');
+      withNamespaceData({
+        namespaces: [
+          { namespace: 'monitoring', cluster: 'eks-hub', totalCost: 900, idleCost: 100, appCount: 1, measuredAt },
+          { namespace: 'monitoring', cluster: 'eks-eu', totalCost: 400, idleCost: 50, appCount: 1, measuredAt },
+          { namespace: 'argocd', cluster: 'eks-hub', totalCost: 300, idleCost: 30, appCount: 1, measuredAt },
+          { namespace: 'eu-only', cluster: 'eks-eu', totalCost: 200, idleCost: 20, appCount: 1, measuredAt },
+        ],
+        selectedNs: 'eks-hub/monitoring',
+      });
+
+      render(<NamespaceDashboard />);
+
+      // Chargeback reads eks-hub, the cluster the service runs on.
+      const select = screen.getByLabelText('Namespace') as HTMLSelectElement;
+      expect(Array.from(select.options).map(o => o.textContent)).toEqual(['All namespaces', 'monitoring', 'argocd']);
+    });
+
     it('takes a cluster the service does not list as all of them', () => {
       window.history.replaceState(null, '', '/cost-intelligence?costCluster=gone');
 
