@@ -21,7 +21,7 @@ interface Props {
   waste: UseWasteRankingResult;
   // clusterIdle is null when no namespace is measured.
   clusterIdle: ClusterIdle | null;
-  // listedNamespaces are the namespaces the Namespaces tab can open.
+  // listedNamespaces are the keys of the namespaces the Namespaces tab can open; onSelectNamespace takes a key.
   listedNamespaces: ReadonlySet<string>;
   onSelectNamespace: (namespace: string) => void;
 }

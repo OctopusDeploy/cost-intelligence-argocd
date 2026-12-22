@@ -505,6 +505,42 @@ describe('NamespaceDashboard', () => {
       expect(api.setCluster).toHaveBeenLastCalledWith('');
     });
 
+    it('opens the namespace of the cluster an idle ranked app runs on when two clusters share a namespace name', () => {
+      window.history.replaceState(null, '', '/cost-intelligence?costTab=idle');
+      setSelectedNs.mockClear();
+      withNamespaceData({
+        namespaces: [
+          { namespace: 'monitoring', cluster: 'eks-hub', totalCost: 900, idleCost: 100, appCount: 1, measuredAt },
+          { namespace: 'monitoring', cluster: 'eks-eu', totalCost: 400, idleCost: 50, appCount: 1, measuredAt },
+        ],
+        selectedNs: 'eks-hub/monitoring',
+      });
+      const efficiency = record('prometheus').efficiency!;
+      const app = { applicationNamespace: 'argocd', deploymentNamespace: 'monitoring', measuredAt, monthlyCost: 400, cpuCost: 200, idleCost: 50, efficiency };
+      vi.mocked(useWasteRanking).mockReturnValue({
+        ranking: {
+          apps: [
+            { ...app, applicationName: 'loki', cluster: 'eks-eu' },
+            { ...app, applicationName: 'tempo', cluster: 'eks-hub' },
+          ],
+          idleCost: 100,
+          namespaceOnly: 0,
+          noPods: 0,
+        },
+        loading: false,
+        error: null,
+        reload: reloadWaste,
+      });
+      render(<NamespaceDashboard />);
+
+      // loki runs on eks-eu, where monitoring costs less than on eks-hub.
+      const row = screen.getByText('loki').closest('li, [role="row"]') as HTMLElement;
+      fireEvent.click(within(row).getByRole('button', { name: 'Show namespace monitoring' }));
+
+      expect(setSelectedNs).toHaveBeenCalledWith('eks-eu/monitoring');
+      expect(new URLSearchParams(window.location.search).get('costNs')).toBe('eks-eu/monitoring');
+    });
+
     it('takes a cluster the service does not list as all of them', () => {
       window.history.replaceState(null, '', '/cost-intelligence?costCluster=gone');
 

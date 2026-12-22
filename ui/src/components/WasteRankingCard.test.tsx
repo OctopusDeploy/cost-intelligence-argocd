@@ -104,6 +104,28 @@ describe('WasteRankingCard', () => {
     expect(rowTexts()[0][1]).toBe('webteam-a · deploys to shop');
   });
 
+  it("links a clustered app's namespace by its cluster, and only when that cluster's namespace is listed", () => {
+    const clustered = [{ ...seven[0], cluster: 'eks-eu' }];
+    const onSelectNamespace = vi.fn();
+
+    const { unmount } = card(clustered, { listedNamespaces: new Set(['eks-hub/shop']), onSelectNamespace });
+    expect(screen.queryByRole('button', { name: 'Show namespace shop' })).toBeNull();
+    unmount();
+
+    card(clustered, { listedNamespaces: new Set(['eks-hub/shop', 'eks-eu/shop']), onSelectNamespace });
+    fireEvent.click(screen.getByRole('button', { name: 'Show namespace shop' }));
+    expect(onSelectNamespace).toHaveBeenCalledWith('eks-eu/shop');
+  });
+
+  it('still links an app recorded without a cluster when the namespaces are listed by cluster', () => {
+    const onSelectNamespace = vi.fn();
+    card(seven.slice(0, 1), { listedNamespaces: new Set(['eks-hub/shop']), onSelectNamespace });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show namespace shop' }));
+
+    expect(onSelectNamespace).toHaveBeenCalledWith('shop');
+  });
+
   it('explains an empty ranking', () => {
     const { container } = card([]);
 

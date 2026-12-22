@@ -19,10 +19,14 @@ type WasteRanking struct {
 // AppWaste is an application's idle cost from its latest record, with what a lower CPU request is
 // priced from.
 type AppWaste struct {
-	ApplicationNamespace string    `json:"applicationNamespace"`
-	ApplicationName      string    `json:"applicationName"`
-	DeploymentNamespace  string    `json:"deploymentNamespace"`
-	MeasuredAt           time.Time `json:"measuredAt"`
+	ApplicationNamespace string `json:"applicationNamespace"`
+	ApplicationName      string `json:"applicationName"`
+	DeploymentNamespace  string `json:"deploymentNamespace"`
+	// Cluster is the cluster of the cost backend the record was measured in, which names the namespace
+	// the application deploys to when two clusters share a namespace name. Empty when the backend
+	// measures only its own, and for records stored before it was recorded.
+	Cluster    string    `json:"cluster,omitempty"`
+	MeasuredAt time.Time `json:"measuredAt"`
 	// MonthlyCost is the application's own monthly cost.
 	MonthlyCost float64 `json:"monthlyCost"`
 	// CPUCost is the CPU part of MonthlyCost.

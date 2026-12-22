@@ -122,7 +122,7 @@ const ClusterDashboard: React.FC<ClusterDashboardProps> = ({ picker, all, cluste
   );
 
   const { namespaces } = namespaceData;
-  const listedNamespaces = useMemo(() => new Set(namespaces.map(ns => ns.namespace)), [namespaces]);
+  const listedNamespaces = useMemo(() => new Set(namespaces.map(namespaceKey)), [namespaces]);
 
   const latestMeasuredAt = namespaceData.namespaces.reduce<string | null>(
     (latest, ns) => (!latest || Date.parse(ns.measuredAt) > Date.parse(latest) ? ns.measuredAt : latest),

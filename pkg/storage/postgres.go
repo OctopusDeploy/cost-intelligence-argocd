@@ -740,7 +740,7 @@ func (p *PostgresCostStorage) ListLatestActuals(ctx context.Context) ([]models.C
 	// A row without an application namespace cannot be reached by any request (see migration 005).
 	query := `
 	SELECT DISTINCT ON (application_namespace, application_name)
-	    application_namespace, application_name, deployment_namespace, measured_at, app_json
+	    application_namespace, application_name, deployment_namespace, cluster, measured_at, app_json
 	FROM cost_actuals
 	WHERE application_namespace <> ''
 	ORDER BY application_namespace, application_name, measured_at DESC
@@ -757,7 +757,7 @@ func (p *PostgresCostStorage) ListLatestActuals(ctx context.Context) ([]models.C
 		var actual models.CostActual
 		var appJSON sql.NullString
 		if err := rows.Scan(&actual.ApplicationNamespace, &actual.ApplicationName, &actual.DeploymentNamespace,
-			&actual.MeasuredAt, &appJSON); err != nil {
+			&actual.Cluster, &actual.MeasuredAt, &appJSON); err != nil {
 			return nil, fmt.Errorf("failed to scan latest actual row: %w", err)
 		}
 		if err := decodeAppMeasurement(appJSON, &actual); err != nil {
