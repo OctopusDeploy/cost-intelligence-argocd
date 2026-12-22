@@ -14,7 +14,7 @@ import { useUrlState } from '../hooks/useUrlState';
 import { useTokens } from '../theme/tokens';
 import { AppContext, CostData, DailyCost } from '../utils/api';
 import { ownHistory, sharedNamespace } from '../utils/costInsights';
-import { utcDay } from '../utils/forecast';
+import { utcDay } from '../utils/monthEstimate';
 import { formatDay, formatHours, isPartialMeasurement } from '../utils/format';
 import { ManagedResource } from '../utils/ownership';
 import { queryRange } from '../utils/ranges';
@@ -42,7 +42,8 @@ export const CostPanel: React.FC<CostPanelProps> = ({ appName, appCtx, managedRe
   // The open tab lives in the URL, so a link to this view opens on the same tab.
   const [activeTab, setActiveTab] = useUrlState<TabId>('costTab', 'actual', TAB_IDS);
   const { loading, error, data, trend, dailyCosts, month: wholeMonth, monthScope, refetch } = useCostData(appName, appCtx);
-  const month = data ? ownHistory(wholeMonth, monthScope, data, managedResources) : wholeMonth;
+  // Until the record is there, a namespace-wide month cannot be told from the application's own: it waits.
+  const month = data ? ownHistory(wholeMonth, monthScope, data, managedResources) : monthScope === 'namespace' ? null : wholeMonth;
   // The Trends range lives in the URL. Its series is fetched only while Trends is open, and not for
   // the last 30 days, which useCostData already has.
   const today = utcDay();
@@ -102,6 +103,7 @@ export const CostPanel: React.FC<CostPanelProps> = ({ appName, appCtx, managedRe
             loading={loading}
             error={error}
             dailyCosts={dailyCosts}
+            month={month}
             namespace={data && data.scope !== 'application' ? sharedNamespace(data, managedResources)?.namespace : undefined}
             range={{ ...trendRange, ...rangeData }}
           />

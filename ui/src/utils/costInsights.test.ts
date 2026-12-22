@@ -12,6 +12,7 @@ import {
   scopeToApp,
   sharedNamespace,
   monthBasis,
+  monthEstimateBasis,
 } from './costInsights';
 
 const measurement = (measuredAt: string, totalMonthlyCost: number) =>
@@ -390,5 +391,17 @@ describe('monthBasis', () => {
       sentence: 'projected from the first hours of data, an early figure',
       label: 'early figure',
     });
+  });
+});
+
+describe('monthEstimateBasis', () => {
+  it('names the days the run rate averages', () => {
+    expect(monthEstimateBasis({ runRateDays: 7 })).toBe("From the last 7 days' average");
+    expect(monthEstimateBasis({ runRateDays: 1 })).toBe('From the last complete day');
+    expect(monthEstimateBasis({ runRateDays: 0, estimated: true })).toBe('From the first hours of data');
+  });
+
+  it('never names zero days when no complete day backs the figure', () => {
+    expect(monthEstimateBasis({ runRateDays: 0 })).not.toContain('0 days');
   });
 });

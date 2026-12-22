@@ -39,7 +39,7 @@ Next: the [installation guide](docs/installation.md) for the OpenCost URL, clust
 ## What you get
 
 - **Actual cost per application:** the monthly cost split into CPU, memory, network and storage, counting only the controllers Argo CD manages for that application, plus efficiency (requested against used) and idle spend.
-- **Trends:** a daily cost history of up to a year, a forecast and anomaly notices. The history is kept in PostgreSQL, so it outlives OpenCost's Prometheus retention.
+- **Trends:** a daily cost history of up to a year, a month-end estimate and anomaly notices. The history is kept in PostgreSQL, so it outlives OpenCost's Prometheus retention.
 - **Namespaces, idle spend, chargeback and cluster overhead:** a system-level page with the cost per namespace, the applications ranked by idle spend, the cost per Kubernetes label, and the control-plane fee, for the people you choose ([Choose your settings](docs/installation.md#choose-your-settings)).
 - **Rightsizing, optional:** request suggestions from the [Vertical Pod Autoscaler](https://github.com/kubernetes/autoscaler/tree/master/vertical-pod-autoscaler) or [Goldilocks](https://goldilocks.docs.fairwinds.com/), priced with OpenCost ([Optional: rightsizing](docs/installation.md#optional-rightsizing)).
 - **Cloud service costs, optional:** [Infracost](https://www.infracost.io/) estimates for RDS, S3 and other services OpenCost cannot see, pushed from CI and shown next to the Kubernetes cost ([Optional: cloud service costs](docs/installation.md#optional-cloud-service-costs)).
@@ -51,7 +51,7 @@ Next: the [installation guide](docs/installation.md) for the OpenCost URL, clust
 
 ![Resources: cost per controller and Vertical Pod Autoscaler rightsizing suggestions](docs/images/resources.webp)
 
-![Trends: daily cost for this month with a month-end forecast](docs/images/trends.webp)
+![Trends: daily cost for this month with a month-end estimate](docs/images/trends.webp)
 
 The system page, for people who can see cluster-wide costs:
 

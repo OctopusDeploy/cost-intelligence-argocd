@@ -66,7 +66,7 @@ const AppCostStatusItem: React.FC<Props> = ({ application }) => {
   // The calendar month, which is what the cloud bill covers: cost so far, and the month at the run rate.
   const basis = month ? monthBasis(month) : null;
   const monthLine = month
-    ? `${formatMoney(month.toDate)} so far this month, ${formatMoney(month.projected)} projected${basis?.label ? ` (${basis.label})` : ''}`
+    ? `${formatMoney(month.toDate)} so far this month, ${formatMoney(month.projected)} estimated at month end${basis?.label ? ` (${basis.label})` : ''}`
     : null;
 
   // Without enough history the trend is unknown, and the icon stays green.

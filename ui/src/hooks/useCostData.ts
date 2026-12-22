@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import api, { AppContext, CostData, CostTrend, DailyCost, MonthCost } from '../utils/api';
 import { addDays } from '../utils/ranges';
-import { utcDay } from '../utils/forecast';
+import { utcDay } from '../utils/monthEstimate';
 
 type HistoryScope = 'application' | 'namespace';
 

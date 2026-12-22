@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CostTrendComponent, RangeView } from './CostTrend';
 import { presetRange, RangeId } from '../utils/ranges';
-import { DailyCost } from '../utils/api';
+import { DailyCost, MonthCost } from '../utils/api';
 
 const day = (date: string, totalCost: number): DailyCost => ({
   date,
@@ -79,84 +79,87 @@ describe('CostTrendComponent', () => {
     expect([...latest.querySelectorAll('td')].map(cell => cell.textContent)).toEqual(['$10.00', '$5.00', '$4.99', '$0.00', '$0.01']);
   });
 
-  describe('month-end forecast', () => {
+  describe('month-end estimate', () => {
     // Oct 4 – Oct 17 complete at $10/day, Oct 18 still being measured.
     const fortnight = [
       ...Array.from({ length: 14 }, (_, i) => day(`2026-10-${String(4 + i).padStart(2, '0')}`, 10)),
       day('2026-10-18', 3),
     ];
+    // The same figures the Cost tab and the status panel show: the day so far is included.
+    const october: MonthCost = {
+      month: '2026-10',
+      toDate: 143,
+      projected: 280,
+      dailyRunRate: 10,
+      runRateDays: 7,
+      daysElapsed: 18,
+      daysInMonth: 31,
+    };
 
     afterEach(() => {
       vi.useRealTimers();
     });
 
-    const renderOn = (iso: string, dailyCosts: DailyCost[]) => {
+    const renderOn = (iso: string, dailyCosts: DailyCost[], month: MonthCost | null = october) => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date(iso));
-      return render(<CostTrendComponent loading={false} error={null} dailyCosts={dailyCosts} />);
+      return render(<CostTrendComponent loading={false} error={null} dailyCosts={dailyCosts} month={month} />);
     };
 
-    it('adds the month so far to the trend for the days left', () => {
+    it('shows the same month-end estimate and month so far as the Cost tab', () => {
       renderOn('2026-10-18T09:00:00Z', fortnight);
 
-      // Oct 4–17 spent $140; Oct 18–31 projected at $10/day.
-      expect(statValue('Month-end forecast')).toBe('$280');
-      expect(screen.getByText('Month-end forecast').parentElement?.textContent).toContain('$140 so far + $140 projected');
-      expect(screen.getByRole('group', { name: /Estimated month-end: \$280/ })).toBeTruthy();
-      expect(screen.getByText('Est. month-end $280')).toBeTruthy();
-      expect(screen.queryByText(/forecast appears after/)).toBeNull();
+      expect(statValue('Month-end estimate')).toBe('$280.00');
+      expect(screen.getByText('Month-end estimate').parentElement?.textContent).toContain('$143.00 so far + $137.00 to come');
+      expect(screen.getByRole('group', { name: /Estimated month-end: \$280\.00/ })).toBeTruthy();
+      expect(screen.getByText('Month-end estimate $280.00')).toBeTruthy();
+      expect(screen.queryByText(/forecast/i)).toBeNull();
     });
 
-    it('rounds what is spent and what is projected so they add up to the forecast', () => {
-      // At $10.0357 a day, each rounded on its own would show $141 so far + $141 projected under $281.
-      renderOn('2026-10-18T09:00:00Z', [
-        ...Array.from({ length: 14 }, (_, i) => day(`2026-10-${String(4 + i).padStart(2, '0')}`, 140.5 / 14)),
-        day('2026-10-18', 3),
-      ]);
+    it('adds the rounded parts up to the estimate', () => {
+      renderOn('2026-10-18T09:00:00Z', fortnight, { ...october, toDate: 100.005, projected: 200.01 });
 
-      expect(statValue('Month-end forecast')).toBe('$281');
-      expect(screen.getByText('Month-end forecast').parentElement?.textContent).toContain('$141 so far + $140 projected');
+      expect(statValue('Month-end estimate')).toBe('$200.01');
+      expect(screen.getByText('Month-end estimate').parentElement?.textContent).toContain('$100.01 so far + $100.00 to come');
     });
 
-    it('reads out today as still being measured and the forecast days after it', () => {
+    it('reads out today as still being measured and the days after it at the run rate', () => {
       renderOn('2026-10-18T09:00:00Z', fortnight);
       const chart = screen.getByRole('group', { name: /daily cost chart/i });
 
       fireEvent.keyDown(chart, { key: 'ArrowLeft' });
       expect(screen.getByRole('status').textContent).toBe(
-        'Sun, Oct 18, still being measured: $3.00 so far, trend $10.00 per day'
+        'Sun, Oct 18, still being measured: $3.00 so far, run rate $10.00 per day'
       );
 
       fireEvent.keyDown(chart, { key: 'ArrowRight' });
-      expect(screen.getByRole('status').textContent).toBe('Mon, Oct 19, forecast: $10.00 per day');
+      expect(screen.getByRole('status').textContent).toBe('Mon, Oct 19, estimate: $10.00 per day');
 
       fireEvent.keyDown(chart, { key: 'End' });
-      expect(screen.getByRole('status').textContent).toBe('Sat, Oct 31, forecast: $10.00 per day');
+      expect(screen.getByRole('status').textContent).toBe('Sat, Oct 31, estimate: $10.00 per day');
     });
 
-    it('is left out until there are enough complete days for a trend', () => {
-      // Oct 12 – 18: Oct 12, where the data starts, was only partly measured, and Oct 18 still is.
-      renderOn('2026-10-18T09:00:00Z', fortnight.slice(-7));
+    it('is left out when there is no month figure', () => {
+      renderOn('2026-10-18T09:00:00Z', fortnight, null);
 
-      expect(screen.queryByText('Month-end forecast')).toBeNull();
-      expect(screen.queryByText(/Est\. month-end/)).toBeNull();
-      expect(screen.getByText(/forecast appears after/).textContent).toBe(
-        'A month-end forecast appears after 7 complete days of cost data, 2 more days to go.'
+      expect(screen.queryByText('Month-end estimate')).toBeNull();
+      expect(screen.queryByText(/Month-end estimate \$/)).toBeNull();
+      expect(screen.queryByText(/forecast appears after/)).toBeNull();
+    });
+
+    it('is left out when the figure is for another month than the current one', () => {
+      renderOn('2026-11-01T00:30:00Z', fortnight, october);
+
+      expect(screen.queryByText('Month-end estimate')).toBeNull();
+    });
+
+    it('marks today as still being measured even without an estimate', () => {
+      renderOn(
+        '2026-10-03T17:00:00Z',
+        [day('2026-10-01', 0.02), day('2026-10-02', 0.02), day('2026-10-03', 0.01)],
+        null
       );
-    });
 
-    it('marks today as still being measured even without a forecast', () => {
-      // Three days of an app OpenCost only started measuring on Oct 1, after $0 days without data.
-      renderOn('2026-10-03T17:00:00Z', [
-        day('2026-09-29', 0),
-        day('2026-09-30', 0),
-        day('2026-10-01', 0.02),
-        day('2026-10-02', 0.02),
-        day('2026-10-03', 0.01),
-      ]);
-
-      // Measuring began during Oct 1, so Oct 2 is the only complete day.
-      expect(screen.getByText(/forecast appears after/).textContent).toContain('6 more days to go');
       fireEvent.keyDown(screen.getByRole('group', { name: /daily cost chart/i }), { key: 'ArrowLeft' });
       expect(screen.getByRole('status').textContent).toBe('Sat, Oct 3, still being measured: $0.01 so far');
     });
@@ -232,7 +235,7 @@ describe('CostTrendComponent', () => {
       expect(statValue('Total')).toBe('$130.00'); // Sep 18 – 30
       expect(screen.getByText(/^No cost data before Sep 18\. This app\u2019s pods had not run yet, or OpenCost no longer had those days to record\.$/)).toBeTruthy();
       // September is over, so there is nothing to forecast in it.
-      expect(screen.queryByText('Month-end forecast')).toBeNull();
+      expect(screen.queryByText('Month-end estimate')).toBeNull();
     });
 
     it('says why a range has no cost data at all', () => {
@@ -284,7 +287,7 @@ describe('CostTrendComponent', () => {
     it('draws a year as one bar a month', () => {
       renderRange(view('1y'));
 
-      expect(screen.getByText('Monthly cost')).toBeTruthy();
+      expect(screen.getByText('Cost by month')).toBeTruthy();
       fireEvent.keyDown(screen.getByRole('group', { name: /cost per month/i }), { key: 'ArrowLeft' });
       expect(screen.getByRole('status').textContent).toBe('October 2026: $24.00, not complete (3 of 31 days measured)');
       fireEvent.keyDown(screen.getByRole('group', { name: /cost per month/i }), { key: 'Home' });
