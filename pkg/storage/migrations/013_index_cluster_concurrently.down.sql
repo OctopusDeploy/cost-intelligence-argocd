@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS idx_cost_actuals_cluster_deployment_namespace;
