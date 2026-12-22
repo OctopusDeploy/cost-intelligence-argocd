@@ -520,3 +520,25 @@ func TestConfig_OffersTheClustersTheBackendReports(t *testing.T) {
 	rr = doRequestWithHeaders(t, srv, http.MethodGet, "/api/cost-analysis/cluster/overhead?cluster=eks-eu", nil, asApp(testGateApp.String()))
 	assert.NotEqual(t, http.StatusBadRequest, rr.Code, "a discovered cluster can be read")
 }
+
+func TestConfig_SaysWhenTheBackendsClustersWereNotReadYet(t *testing.T) {
+	t.Parallel()
+
+	read := false
+	srv := newTestAPIServer(t, redisStore(),
+		WithClusters([]ClusterChoice{{ID: "eks-hub", Local: true}}),
+		WithDiscoveredClusters(func() []string { return nil }),
+		WithDiscoveryRead(func() bool { return read }))
+	pending := func() bool {
+		rr := doRequestWithHeaders(t, srv, http.MethodGet, "/api/cost-analysis/config", nil, asApp("argocd:redis"))
+		require.Equal(t, http.StatusOK, rr.Code)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
+		_, ok := body["clustersPending"]
+		return ok
+	}
+
+	assert.True(t, pending(), "before the first read, a cluster missing from the list may only not be read yet")
+	read = true
+	assert.False(t, pending(), "once read, the field is gone, as it is without discovery")
+}

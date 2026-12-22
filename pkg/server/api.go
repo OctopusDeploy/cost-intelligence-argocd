@@ -96,6 +96,8 @@ type CostAPIServer struct {
 	clusters []ClusterChoice
 	// discovered returns the cluster names the cost backend reports, when it is asked. Nil without discovery.
 	discovered func() []string
+	// discoveryRead says whether the names were read at least once. Nil means there is nothing to wait for.
+	discoveryRead func() bool
 	// measured lists the other clusters whose Applications are measured, for the UI.
 	measured []MeasuredCluster
 	// weeklyOnly has the UI aggregate long ranges by week, never by month.
@@ -173,6 +175,13 @@ func WithClusters(clusters []ClusterChoice) Option {
 // show, and tells the UI they are measured (an Argo CD cluster named like one is).
 func WithDiscoveredClusters(names func() []string) Option {
 	return func(s *CostAPIServer) { s.discovered = names }
+}
+
+// WithDiscoveryRead tells the service whether the cluster names the cost backend reports were read at
+// least once. Until then /config marks its cluster list as pending, so the UI does not take a cluster
+// missing from it for one that does not exist.
+func WithDiscoveryRead(read func() bool) Option {
+	return func(s *CostAPIServer) { s.discoveryRead = read }
 }
 
 // choices are the clusters the cluster-wide pages can show: those listed, then those discovered.
@@ -1173,7 +1182,7 @@ func (s *CostAPIServer) handleGetConfig(w http.ResponseWriter, r *http.Request) 
 			measured = append(slices.Clip(measured), MeasuredCluster{Name: id})
 		}
 	}
-	render.JSON(w, r, map[string]any{
+	body := map[string]any{
 		// The cluster names the cost backend reports, for the message about a cluster that is not measured.
 		"knownClusters":   known,
 		"clusterScopeApp": s.clusterScopeApp(r.Context()),
@@ -1181,7 +1190,12 @@ func (s *CostAPIServer) handleGetConfig(w http.ResponseWriter, r *http.Request) 
 		"clusters": clusters,
 		// Clusters other than this one whose Applications are measured (Kubecost with a cluster map).
 		"measuredClusters": measured,
-	})
+	}
+	if s.discoveryRead != nil && !s.discoveryRead() {
+		// Present only until the first read: the list may lack clusters that are not read yet.
+		body["clustersPending"] = true
+	}
+	render.JSON(w, r, body)
 }
 
 // placement is where an Application's cost is measured: ctx carries its cluster for the cost backend,

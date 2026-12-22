@@ -3,8 +3,9 @@ import api, { ClusterChoice } from '../utils/api';
 
 export interface UseClustersResult {
   clusters: ClusterChoice[];
-  // loaded is true once the service answered. A failure leaves it false, so what the list lacks is not
-  // taken for a cluster that does not exist.
+  // loaded is true once the service answered with a list that is final. A failure, or an answer given
+  // before the service read the cluster names, leaves it false, so what the list lacks is not taken for
+  // a cluster that does not exist.
   loaded: boolean;
 }
 
@@ -15,7 +16,7 @@ export function useClusters(): UseClustersResult {
   useEffect(() => {
     let current = true;
     void api.loadClusters().then(list => {
-      if (current) setResult({ clusters: list ?? [], loaded: list !== null });
+      if (current) setResult({ clusters: list?.clusters ?? [], loaded: list?.complete === true });
     });
     return () => {
       current = false;

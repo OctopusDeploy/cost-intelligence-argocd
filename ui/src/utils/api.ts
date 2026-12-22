@@ -15,6 +15,12 @@ export interface ClusterChoice {
   local?: boolean;
 }
 
+// The clusters the cluster-wide pages can show, and whether that list is final.
+export interface ClusterList {
+  clusters: ClusterChoice[];
+  complete: boolean;
+}
+
 // Calls go through ArgoCD's extension proxy (/extensions/cost-intel → backend service).
 // This works from any browser context without exposing the backend externally.
 const DEFAULT_BASE_URL = '/extensions/cost-intel';
@@ -417,7 +423,7 @@ class CostIntelligenceAPI {
   // headers only reach endpoints that reveal nothing about a particular application.
   // The cluster the cluster-wide pages show, empty for the one the service runs in.
   private selectedCluster = '';
-  private clustersRequest: Promise<ClusterChoice[] | null> | null = null;
+  private clustersRequest: Promise<ClusterList | null> | null = null;
   private clustersRequestAt = 0;
 
   // setCluster picks the cluster the cluster-wide calls read: one of getClusters, or empty for this one.
@@ -441,7 +447,9 @@ class CostIntelligenceAPI {
 
   // loadClusters lists the clusters the cluster-wide pages can show, this one first, or null when the
   // service did not answer. An empty list is an answer: the cost backend measures only this cluster.
-  async loadClusters(): Promise<ClusterChoice[] | null> {
+  // complete is false while the service has not read the cluster names yet, when the list may lack
+  // clusters that exist.
+  async loadClusters(): Promise<ClusterList | null> {
     if (!this.clustersRequest || Date.now() - this.clustersRequestAt > CONFIG_TTL_MS) {
       this.clustersRequestAt = Date.now();
       this.clustersRequest = (async () => {
@@ -451,8 +459,11 @@ class CostIntelligenceAPI {
           this.clustersRequest = null;
           return null;
         }
-        const { clusters } = (await response.json()) as { clusters?: ClusterChoice[] };
-        return clusters ?? [];
+        const { clusters, clustersPending } = (await response.json()) as { clusters?: ClusterChoice[]; clustersPending?: boolean };
+        const complete = !clustersPending;
+        // Not kept either: the names are read within seconds, and this answer would hide them for a minute.
+        if (!complete) this.clustersRequest = null;
+        return { clusters: clusters ?? [], complete };
       })().catch(() => {
         this.clustersRequest = null;
         return null;
@@ -463,7 +474,7 @@ class CostIntelligenceAPI {
 
   // getClusters is loadClusters with a failure taken for nothing to choose.
   async getClusters(): Promise<ClusterChoice[]> {
-    return (await this.loadClusters()) ?? [];
+    return (await this.loadClusters())?.clusters ?? [];
   }
 
   private clusterConfigRequest: Promise<ClusterConfig> | null = null;

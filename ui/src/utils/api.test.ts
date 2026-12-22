@@ -338,6 +338,18 @@ describe('the cluster parts of /config', () => {
     expect(headersOf(fetchMock, '/api/cost-analysis/config')).toHaveLength(2);
   });
 
+  it('reports an answer given before the cluster names were read as not complete, and asks again at once', async () => {
+    const fetchMock = stubFetch(
+      anyApp,
+      discovery([{ clusters: [], clustersPending: true }, { clusters: [{ id: 'eks-prod' }] }]),
+    );
+    const { default: api } = await loadApi();
+
+    expect(await api.loadClusters()).toEqual({ clusters: [], complete: false });
+    expect(await api.loadClusters()).toEqual({ clusters: [{ id: 'eks-prod' }], complete: true });
+    expect(headersOf(fetchMock, '/api/cost-analysis/config')).toHaveLength(2);
+  });
+
   it('is asked again after a minute, so clusters found after the first answer appear', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const fetchMock = stubFetch(
