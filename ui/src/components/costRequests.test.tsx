@@ -1,8 +1,9 @@
 import React from 'react';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppCostStatus } from './AppCostStatus';
 import { CostPanel } from './CostPanel';
+import { useCostData } from '../hooks/useCostData';
 
 const NOW = '2026-12-22T10:00:00Z';
 const MINUTE = 60_000;
@@ -18,6 +19,7 @@ const ANSWERS: Record<string, unknown> = {
 };
 
 let failing = false;
+let hanging = false;
 let requests: URL[] = [];
 
 // The route after /api/cost-analysis/web/, e.g. "daily".
@@ -28,12 +30,14 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'] });
   vi.setSystemTime(new Date(NOW));
   failing = false;
+  hanging = false;
   requests = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://argocd.test');
       requests.push(url);
+      if (hanging) return new Promise<Response>(() => undefined);
       const answer = ANSWERS[route(url) ?? ''];
       if (answer === undefined) return new Response('{}', { status: 404 });
       if (failing) return new Response('{"error":"down"}', { status: 500 });
@@ -120,5 +124,39 @@ describe('the requests of an application page', () => {
     expect(calls('actual')).toHaveLength(1);
     expect(calls('daily')).toHaveLength(1);
     expect(screen.getByText('MONTHLY COST')).toBeTruthy();
+  });
+
+  it('asks again when a request never answers', async () => {
+    hanging = true;
+    render(<AppCostStatus application={application} />);
+    await settle();
+    expect(calls('actual')).toHaveLength(1);
+
+    hanging = false;
+    await settle(5 * MINUTE);
+
+    expect(calls('actual')).toHaveLength(2);
+    expect(screen.getByText('$100.00')).toBeTruthy();
+  });
+
+  it('does not show the tab what the status item loaded for itself when the tab opens again', async () => {
+    const { rerender } = render(
+      <>
+        <AppCostStatus application={application} />
+        <CostPanel appName="web" appCtx={appCtx} />
+      </>
+    );
+    await settle();
+    rerender(<AppCostStatus application={application} />);
+    await settle(5 * MINUTE);
+
+    failing = true;
+    const tab = renderHook(() => useCostData('web', appCtx));
+    expect(tab.result.current.trend).toBeNull();
+    expect(tab.result.current.dailyCosts).toBeNull();
+    await settle();
+    expect(tab.result.current.error).not.toBeNull();
+    expect(tab.result.current.trend).toBeNull();
+    expect(tab.result.current.dailyCosts).toBeNull();
   });
 });

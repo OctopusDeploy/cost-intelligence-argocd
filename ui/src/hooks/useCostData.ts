@@ -52,11 +52,15 @@ interface Entry {
   fetched: Needs | null;
   fetchedAt: number;
   inflight: Promise<void> | null;
+  inflightSince: number;
+  generation: number;
 }
 
 // Every component of an application page that shows its cost reads the same entry, so the page asks
 // the service once per refresh, whoever is on it: one timer per application, started with its first
 // subscriber and stopped after its last, like the shared theme poll in useTheme.
+const STALE_LOAD_MS = 60_000;
+
 const entries = new Map<string, Entry>();
 
 const keyOf = (appName: string, appCtx: AppContext | undefined) => `${appCtx?.namespace ?? ''}/${appCtx?.project ?? ''}/${appName}`;
@@ -68,12 +72,38 @@ const needsOf = (entry: Entry): Needs => {
 
 const covers = (fetched: Needs | null, needs: Needs) => fetched !== null && (fetched.trend || !needs.trend) && (fetched.today || !needs.today);
 
+// seenBy is what an entry shows a subscriber: data that was loaded for others and lacks what this one
+// shows (another component's shorter daily series, a trend from an earlier visit) is not passed on.
+function seenBy(entry: Entry | undefined, needs: Needs): Snapshot {
+  if (!entry) return EMPTY;
+  if (entry.fetched === null || covers(entry.fetched, needs)) return entry.snapshot;
+  return { ...EMPTY, loading: true, error: entry.snapshot.error };
+}
+
 function publish(entry: Entry, change: Partial<Snapshot>): void {
   entry.snapshot = { ...entry.snapshot, ...change };
   for (const subscriber of [...entry.subscribers]) subscriber.notify();
 }
 
-async function loadOnce(entry: Entry): Promise<boolean> {
+type DailyAnswer = Awaited<ReturnType<typeof api.getDailyCosts>>;
+type MonthAnswer = Awaited<ReturnType<typeof api.getMonthCost>> | undefined;
+
+function changeFrom(data: Snapshot['data'], trend: Snapshot['trend'], daily: DailyAnswer, monthAnswer: MonthAnswer): Partial<Snapshot> {
+  const change: Partial<Snapshot> = {
+    loading: false,
+    data,
+    trend,
+    dailyCosts: daily?.dailyCosts ?? null,
+    dailyScope: daily?.scope ?? null,
+  };
+  if (monthAnswer !== undefined) {
+    change.month = monthAnswer?.available ? (monthAnswer.month ?? null) : null;
+    change.monthScope = monthAnswer?.scope ?? null;
+  }
+  return change;
+}
+
+async function loadOnce(entry: Entry, generation: number): Promise<boolean> {
   const needs = needsOf(entry);
   const { appName, appCtx } = entry;
   publish(entry, { loading: true, error: null });
@@ -85,22 +115,14 @@ async function loadOnce(entry: Entry): Promise<boolean> {
       // The month is an addition: an older service without the route must not break the rest.
       api.getMonthCost(appName, appCtx).catch(() => undefined),
     ]);
-    const change: Partial<Snapshot> = {
-      loading: false,
-      data,
-      trend,
-      dailyCosts: daily?.dailyCosts ?? null,
-      dailyScope: daily?.scope ?? null,
-    };
-    if (monthAnswer !== undefined) {
-      change.month = monthAnswer?.available ? (monthAnswer.month ?? null) : null;
-      change.monthScope = monthAnswer?.scope ?? null;
-    }
+    const change = changeFrom(data, trend, daily, monthAnswer);
+    if (entry.generation !== generation) return false;
     entry.fetched = needs;
     entry.fetchedAt = Date.now();
     publish(entry, change);
     return true;
   } catch (err) {
+    if (entry.generation !== generation) return false;
     // The last good data stays.
     publish(entry, { loading: false, error: err instanceof Error ? err.message : 'Failed to fetch cost data' });
     return false;
@@ -110,16 +132,21 @@ async function loadOnce(entry: Entry): Promise<boolean> {
 // load fetches what the subscribers on the page need together. A subscriber that joins while a load
 // runs and needs more than it asks for gets a second load right after.
 function load(entry: Entry): Promise<void> {
-  if (entry.inflight) return entry.inflight;
+  // A request that never answers must not stop every later refresh: after STALE_LOAD_MS a new load
+  // replaces it, and the old one's late answer is ignored.
+  if (entry.inflight && Date.now() - entry.inflightSince < STALE_LOAD_MS) return entry.inflight;
+  const generation = ++entry.generation;
+  entry.inflightSince = Date.now();
   const run = async () => {
-    while (entry.subscribers.size > 0) {
-      const succeeded = await loadOnce(entry);
+    while (entry.subscribers.size > 0 && entry.generation === generation) {
+      const succeeded = await loadOnce(entry, generation);
       if (!succeeded || covers(entry.fetched, needsOf(entry))) break;
     }
   };
-  entry.inflight = run().finally(() => {
-    entry.inflight = null;
+  const current = run().finally(() => {
+    if (entry.generation === generation) entry.inflight = null;
   });
+  entry.inflight = current;
   return entry.inflight;
 }
 
@@ -141,7 +168,7 @@ function subscribe(appName: string, appCtx: AppContext | undefined, subscriber: 
   const key = keyOf(appName, appCtx);
   let entry = entries.get(key);
   if (!entry) {
-    entry = { appName, appCtx, snapshot: EMPTY, subscribers: new Set(), timer: null, timerMs: 0, fetched: null, fetchedAt: 0, inflight: null };
+    entry = { appName, appCtx, snapshot: EMPTY, subscribers: new Set(), timer: null, timerMs: 0, fetched: null, fetchedAt: 0, inflight: null, inflightSince: 0, generation: 0 };
     entries.set(key, entry);
   }
   const joined = entry;
@@ -175,7 +202,7 @@ export const useCostData = (appName: string | undefined, appCtx: AppContext | un
     }
     const key = keyOf(appName, appCtx);
     const subscriber: Subscriber = {
-      notify: () => setSnapshot(entries.get(key)?.snapshot ?? EMPTY),
+      notify: () => setSnapshot(seenBy(entries.get(key), { trend, today })),
       intervalMs: interval,
       needs: { trend, today },
     };
