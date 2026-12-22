@@ -52,7 +52,6 @@ All notable changes to this project are listed here. The format follows [Keep a 
 ### Fixed
 
 - The upgrade to 0.3.0 no longer holds `cost_actuals` against reads and writes while it builds the index on `cluster`. It was built in the same transaction as the column and blocked the table for about 13 seconds at 11 million records (1 second at 1.1 million). A migration of its own, 013, builds it concurrently, which takes longer (17.5 seconds at 11 million records) and blocks nothing. A failed build leaves the database dirty; see [v0.2 to 0.3](docs/upgrading/0.2-0.3.md).
-
 - Kubecost's cost adjustments (`cpuCostAdjustment`, `networkCostAdjustment`, ...) are added to the costs they adjust. Kubecost reconciles with the cloud bill and reports the correction beside each cost, so a pod's $2.99 of network cost the provider never charged was projected as it was.
 - With several clusters and "All clusters" picked, the Chargeback namespace filter lists only the namespaces of the cluster Chargeback reads, each once. It listed every cluster's namespaces, so a name two clusters share appeared twice, and picking a namespace only another cluster has queried this cluster for it.
 - A daily-history entry that covers more than a day (Kubecost keeps one entry per month for old data) is skipped, and no longer stored as the cost of its first day.
