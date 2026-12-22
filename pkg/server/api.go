@@ -1171,6 +1171,9 @@ func (s *CostAPIServer) handleGetConfig(w http.ResponseWriter, r *http.Request) 
 	if measured == nil {
 		measured = []MeasuredCluster{}
 	}
+	// Asked before the names are taken: a read that ends after this point only makes the list newer than
+	// the flag, while the other order could send an old list marked as final.
+	pending := s.discoveryRead != nil && !s.discoveryRead()
 	clusters := s.choices()
 	if len(clusters) < 2 {
 		clusters = []ClusterChoice{} // nothing to choose
@@ -1191,7 +1194,7 @@ func (s *CostAPIServer) handleGetConfig(w http.ResponseWriter, r *http.Request) 
 		// Clusters other than this one whose Applications are measured (Kubecost with a cluster map).
 		"measuredClusters": measured,
 	}
-	if s.discoveryRead != nil && !s.discoveryRead() {
+	if pending {
 		// Present only until the first read: the list may lack clusters that are not read yet.
 		body["clustersPending"] = true
 	}

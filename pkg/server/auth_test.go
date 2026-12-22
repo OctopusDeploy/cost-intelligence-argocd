@@ -542,3 +542,21 @@ func TestConfig_SaysWhenTheBackendsClustersWereNotReadYet(t *testing.T) {
 	read = true
 	assert.False(t, pending(), "once read, the field is gone, as it is without discovery")
 }
+
+func TestConfig_ARead_FinishingWhileTheAnswerIsBuiltDoesNotHideThatTheListIsOld(t *testing.T) {
+	t.Parallel()
+
+	read := false
+	srv := newTestAPIServer(t, redisStore(),
+		WithClusters([]ClusterChoice{{ID: "eks-hub", Local: true}}),
+		// The first read ends while the list is being built, after the names were taken.
+		WithDiscoveredClusters(func() []string { names := []string(nil); read = true; return names }),
+		WithDiscoveryRead(func() bool { return read }))
+
+	rr := doRequestWithHeaders(t, srv, http.MethodGet, "/api/cost-analysis/config", nil, asApp("argocd:redis"))
+
+	require.Equal(t, http.StatusOK, rr.Code)
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
+	assert.Equal(t, true, body["clustersPending"], "the list was built from names read before the flag was true")
+}
