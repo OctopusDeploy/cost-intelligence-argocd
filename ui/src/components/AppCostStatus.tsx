@@ -11,6 +11,12 @@ import { podOwners } from '../utils/ownership';
 // The colours of Argo CD's own status icons, and of its item titles (ARGO_GRAY6_COLOR).
 const LEVEL_COLORS: Record<TrendLevel, string> = { ok: '#18be94', warning: '#f4c030', critical: '#e96d76' };
 const TITLE_COLOR = '#6d7f8b';
+// The item shows the figure of the last sync, whose month line moves by what today has cost so far, so
+// it refreshes every five minutes, not with the tab's 30 seconds: every application page open in a
+// browser asks the service for it, and the month asks the cost backend for today. It has no use for
+// the trend answer, and its percentage leaves today out, so it asks for days up to yesterday, which
+// the service answers from storage.
+const STATUS_ITEM_DATA = { interval: 300000, trend: false, today: false };
 // useCostData asks for the last 30 days of daily costs.
 const TREND_WINDOW_DAYS = 30;
 
@@ -41,7 +47,7 @@ const AppCostStatusItem: React.FC<Props> = ({ application }) => {
   const measuredClusters = useMeasuredClusters(deploysElsewhere);
   const remote = deploysElsewhere && (measuredClusters === null || otherCluster(destination, measuredClusters) !== null);
 
-  const { data, dailyCosts: allDays, month: wholeMonth, dailyScope, monthScope } = useCostData(remote ? undefined : name, appCtx, true, 60000);
+  const { data, dailyCosts: allDays, month: wholeMonth, dailyScope, monthScope } = useCostData(remote ? undefined : name, appCtx, STATUS_ITEM_DATA);
   if (remote || !data) return null;
 
   const latest = asApplication(data, managed);
