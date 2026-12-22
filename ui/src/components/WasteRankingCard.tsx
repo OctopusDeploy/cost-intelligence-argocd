@@ -6,7 +6,7 @@ import { cardStyle, Tokens, useTokens } from '../theme/tokens';
 import { AppWaste } from '../utils/api';
 import { formatMoney, formatRelativeTime, isStale, pluralize } from '../utils/format';
 import { NAME_COLUMN, SPACER_COLUMN } from '../utils/layout';
-import { namespaceKey } from '../utils/namespaceKey';
+import { namespaceKey, splitNamespaceKey } from '../utils/namespaceKey';
 import { WasteTotal, wasteTable } from '../utils/waste';
 
 // Rank, application, idle, share of its cost, CPU saving, measured, then a spacer (see NAME_COLUMN).
@@ -19,6 +19,12 @@ const appLink = (app: AppWaste) =>
 
 // The key of the namespace an application runs in: its cluster and name, as the Namespaces tab selects one.
 const appNamespaceKey = (app: AppWaste) => namespaceKey({ namespace: app.deploymentNamespace, cluster: app.cluster });
+
+// An app recorded without a cluster (a record from before clusters were stored) names its namespace by
+// the bare name, which the Namespaces tab resolves to the first namespace of that name.
+const isListed = (listed: ReadonlySet<string>, app: AppWaste): boolean =>
+  listed.has(appNamespaceKey(app)) ||
+  (!app.cluster && Array.from(listed).some(key => splitNamespaceKey(key).namespace === app.deploymentNamespace));
 
 // The saving is rounded to whole dollars, as the application's tab rounds it.
 export const saving = (amount: number) => `~${formatMoney(amount, 'USD', 0)}`;
@@ -183,7 +189,7 @@ const WasteTableView: React.FC<TableProps> = ({ table, listedNamespaces, onSelec
                   {app.applicationNamespace} · deploys to{' '}
                   {/* A namespace the Namespaces tab doesn't list yet, such as one measured since it last
                       refreshed, would open another namespace there, so it is not a link. */}
-                  {listedNamespaces.has(appNamespaceKey(app)) ? (
+                  {isListed(listedNamespaces, app) ? (
                     <button
                       type="button"
                       aria-label={`Show namespace ${app.deploymentNamespace}`}

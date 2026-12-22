@@ -117,6 +117,15 @@ describe('WasteRankingCard', () => {
     expect(onSelectNamespace).toHaveBeenCalledWith('eks-eu/shop');
   });
 
+  it('still links an app recorded without a cluster when the namespaces are listed by cluster', () => {
+    const onSelectNamespace = vi.fn();
+    card(seven.slice(0, 1), { listedNamespaces: new Set(['eks-hub/shop']), onSelectNamespace });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show namespace shop' }));
+
+    expect(onSelectNamespace).toHaveBeenCalledWith('shop');
+  });
+
   it('explains an empty ranking', () => {
     const { container } = card([]);
 
