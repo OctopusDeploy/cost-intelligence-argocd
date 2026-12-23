@@ -36,6 +36,10 @@ inputs:
     description: 'Default Argo CD application namespace when an entry in apps omits the namespace prefix.'
     required: false
     default: 'argocd'
+  fail-on:
+    description: 'Fail the step when the estimate is incomplete: "never" (default) never does; "none" fails when nothing could be priced; "partial" fails when any of the change could not be priced. The comment and outputs are written first. A skipped pull request never fails.'
+    required: false
+    default: 'never'
   insecure:
     description: 'Skip TLS certificate verification when connecting to Argo CD (only for local or self-signed clusters).'
     required: false
@@ -43,11 +47,11 @@ inputs:
 
 outputs:
   monthly-change:
-    description: 'Total estimated monthly cost change in USD across the applications estimated. Covers only the priced part when estimate-status is partial; empty when it is none or skipped.'
+    description: 'Total estimated monthly cost change in USD across the applications priced. Covers only the priced part when estimate-status is partial; empty when it is none or skipped.'
   estimate-status:
-    description: 'How much of the change was priced: complete, partial (some applications, workloads, or GPUs and other extended resources, could not be priced), none (nothing could be priced) or skipped (pull request from a fork or Dependabot).'
+    description: 'How much of the change was priced: complete (all of it, or nothing changed), partial (something was priced and something else, such as an application, a workload or a GPU, was not), none (something changed or failed and nothing was priced) or skipped (pull request from a fork or Dependabot). Applications with no change do not count either way.'
   apps-estimated:
-    description: 'Number of applications whose cost change was estimated, fully or in part.'
+    description: 'Number of applications with an estimate. With complete, applications whose change is zero count too; with partial, only those with a priced workload; with none, 0.'
   comment-id:
     description: 'ID of the pull request comment created or updated (0 when no comment was posted, including when a newer commit was pushed while this run was estimating; that commit''s run owns the comment).'
 

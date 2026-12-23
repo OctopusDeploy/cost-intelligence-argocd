@@ -35,7 +35,7 @@ func execute(ctx context.Context) error {
 	// repository secrets from both, so argocd-token is empty there.
 	if reason := event.SkipReason(); reason != "" {
 		log.Printf("Skipping pull request #%d %s (head %q)", event.Number, reason, event.HeadRepoFullName) //nolint:gosec // reason is one of SkipReason's fixed strings; the repository name is quoted
-		return writeOutputs(os.Getenv("GITHUB_OUTPUT"), prcost.Result{Skipped: true, Status: prcost.StatusSkipped})
+		return finish(os.Getenv("GITHUB_OUTPUT"), prcost.Result{Skipped: true, Status: prcost.StatusSkipped}, failOnNever)
 	}
 
 	argocdURL := envInput("argocd-url")
@@ -53,6 +53,10 @@ func execute(ctx context.Context) error {
 		return errors.New("missing required input: github-token")
 	}
 
+	failOn, err := parseFailOn(envInput("fail-on"))
+	if err != nil {
+		return err
+	}
 	figures, err := parseFiguresMode(envInput("figures"))
 	if err != nil {
 		return err
@@ -79,7 +83,49 @@ func execute(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return writeOutputs(os.Getenv("GITHUB_OUTPUT"), res)
+	return finish(os.Getenv("GITHUB_OUTPUT"), res, failOn)
+}
+
+// failOn is how little of a pull request's change must be priced before the step fails. The comment and
+// the outputs are written either way, so a later step can still read them.
+type failOn string
+
+const (
+	// failOnNever never fails the step because of the estimate (the default).
+	failOnNever failOn = "never"
+	// failOnNone fails when nothing could be priced.
+	failOnNone failOn = "none"
+	// failOnPartial fails when any of the change could not be priced, which includes nothing priced.
+	failOnPartial failOn = "partial"
+)
+
+func parseFailOn(raw string) (failOn, error) {
+	switch v := failOn(strings.ToLower(strings.TrimSpace(raw))); v {
+	case "", failOnNever:
+		return failOnNever, nil
+	case failOnNone, failOnPartial:
+		return v, nil
+	default:
+		return "", fmt.Errorf("invalid fail-on input %q: expected \"never\", \"none\" or \"partial\"", raw)
+	}
+}
+
+// finish writes the outputs, then fails the step if the estimate is as bad as fail-on allows or worse. A
+// skipped pull request (a fork or Dependabot, which has no token to estimate with) never fails, and neither
+// does a run that posted no comment because a newer commit was pushed: that commit's run owns the result.
+func finish(outputPath string, res prcost.Result, threshold failOn) error {
+	if err := writeOutputs(outputPath, res); err != nil {
+		return err
+	}
+	if res.CommentID == 0 {
+		return nil
+	}
+	switch {
+	case threshold == failOnNone && res.Status == prcost.StatusNone,
+		threshold == failOnPartial && (res.Status == prcost.StatusNone || res.Status == prcost.StatusPartial):
+		return fmt.Errorf("estimate-status is %s, which fail-on %s does not allow (see the pull request comment for what could not be priced)", res.Status, threshold)
+	}
+	return nil
 }
 
 // envInput reads a GitHub Action input from the environment. Docker container actions preserve

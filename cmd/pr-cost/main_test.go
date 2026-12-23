@@ -114,3 +114,126 @@ func TestExecute_SkipsBeforeRequiringSecrets(t *testing.T) {
 		})
 	}
 }
+
+func TestParseFailOn(t *testing.T) {
+	t.Parallel()
+
+	for raw, want := range map[string]failOn{
+		"":        failOnNever,
+		"never":   failOnNever,
+		"none":    failOnNone,
+		"partial": failOnPartial,
+		"PARTIAL": failOnPartial,
+	} {
+		got, err := parseFailOn(raw)
+		require.NoError(t, err, raw)
+		assert.Equal(t, want, got, raw)
+	}
+	got, err := parseFailOn("  None ")
+	require.NoError(t, err)
+	assert.Equal(t, failOnNone, got, "surrounding whitespace is ignored")
+	for _, raw := range []string{"complete", "skipped", "always", "true"} {
+		_, err := parseFailOn(raw)
+		require.Error(t, err, raw)
+		assert.Contains(t, err.Error(), `"never", "none" or "partial"`)
+	}
+}
+
+// TestFinish_FailOn: the step fails when the estimate is as bad as fail-on allows or worse, after the
+// outputs are written so a later step with `if: always()` can still read them.
+func TestFinish_FailOn(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		failOn failOn
+		status prcost.EstimateStatus
+		fails  bool
+	}{
+		{failOnNever, prcost.StatusNone, false},
+		{failOnNever, prcost.StatusPartial, false},
+		{failOnNone, prcost.StatusNone, true},
+		{failOnNone, prcost.StatusPartial, false},
+		{failOnNone, prcost.StatusComplete, false},
+		{failOnPartial, prcost.StatusNone, true},
+		{failOnPartial, prcost.StatusPartial, true},
+		{failOnPartial, prcost.StatusComplete, false},
+		// A pull request from a fork or Dependabot is not estimated by design, never a failure.
+		{failOnPartial, prcost.StatusSkipped, false},
+		{failOnNone, prcost.StatusSkipped, false},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.failOn)+"/"+string(tt.status), func(t *testing.T) {
+			t.Parallel()
+			outPath := filepath.Join(t.TempDir(), "outputs")
+			err := finish(outPath, prcost.Result{Status: tt.status, CommentID: 9}, tt.failOn)
+			if tt.fails {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), string(tt.status))
+			} else {
+				require.NoError(t, err)
+			}
+			raw, readErr := os.ReadFile(outPath)
+			require.NoError(t, readErr)
+			assert.Contains(t, string(raw), "estimate-status="+string(tt.status)+"\n", "outputs are written either way")
+		})
+	}
+}
+
+// A run for a commit that is no longer the pull request's head posts nothing (comment ID 0); the run for
+// the newer commit owns the result, so the older one must not turn the check red.
+func TestFinish_SupersededRunNeverFails(t *testing.T) {
+	t.Parallel()
+
+	outPath := filepath.Join(t.TempDir(), "outputs")
+	require.NoError(t, finish(outPath, prcost.Result{Status: prcost.StatusNone, CommentID: 0}, failOnPartial))
+	raw, err := os.ReadFile(outPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "estimate-status=none\n", "outputs are still written")
+}
+
+func TestExecute_RejectsInvalidFailOn(t *testing.T) {
+	dir := t.TempDir()
+	eventPath := filepath.Join(dir, "event.json")
+	require.NoError(t, os.WriteFile(eventPath, []byte(`{
+		"repository": {"full_name": "acme/gitops"},
+		"sender": {"login": "octocat"},
+		"pull_request": {
+			"number": 55,
+			"user": {"login": "octocat"},
+			"base": {"sha": "aaaaaaa", "repo": {"full_name": "acme/gitops"}},
+			"head": {"sha": "bbbbbbb", "repo": {"full_name": "acme/gitops"}}
+		}
+	}`), 0o600))
+	t.Setenv("GITHUB_EVENT_PATH", eventPath)
+	t.Setenv("GITHUB_OUTPUT", filepath.Join(dir, "output"))
+	t.Setenv("INPUT_ARGOCD-URL", "https://argocd.invalid")
+	t.Setenv("INPUT_ARGOCD-TOKEN", "token")
+	t.Setenv("INPUT_GITHUB-TOKEN", "token")
+	t.Setenv("INPUT_FAIL-ON", "sometimes")
+
+	err := execute(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid fail-on input")
+}
+
+// TestExecute_SkippedPullRequestIgnoresFailOn: a fork's pull request has no token to estimate with, so
+// fail-on does not turn that into a failure.
+func TestExecute_SkippedPullRequestIgnoresFailOn(t *testing.T) {
+	dir := t.TempDir()
+	eventPath := filepath.Join(dir, "event.json")
+	require.NoError(t, os.WriteFile(eventPath, []byte(`{
+		"repository": {"full_name": "acme/gitops"},
+		"sender": {"login": "contributor"},
+		"pull_request": {
+			"number": 55,
+			"user": {"login": "contributor"},
+			"base": {"sha": "aaaaaaa", "repo": {"full_name": "acme/gitops"}},
+			"head": {"sha": "bbbbbbb", "repo": {"full_name": "fork/gitops"}}
+		}
+	}`), 0o600))
+	t.Setenv("GITHUB_EVENT_PATH", eventPath)
+	t.Setenv("GITHUB_OUTPUT", filepath.Join(dir, "output"))
+	t.Setenv("INPUT_FAIL-ON", "partial")
+
+	require.NoError(t, execute(context.Background()))
+}
