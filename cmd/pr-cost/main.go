@@ -111,10 +111,14 @@ func parseFailOn(raw string) (failOn, error) {
 }
 
 // finish writes the outputs, then fails the step if the estimate is as bad as fail-on allows or worse. A
-// skipped pull request (a fork or Dependabot, which has no token to estimate with) never fails.
+// skipped pull request (a fork or Dependabot, which has no token to estimate with) never fails, and neither
+// does a run that posted no comment because a newer commit was pushed: that commit's run owns the result.
 func finish(outputPath string, res prcost.Result, threshold failOn) error {
 	if err := writeOutputs(outputPath, res); err != nil {
 		return err
+	}
+	if res.CommentID == 0 {
+		return nil
 	}
 	switch {
 	case threshold == failOnNone && res.Status == prcost.StatusNone,

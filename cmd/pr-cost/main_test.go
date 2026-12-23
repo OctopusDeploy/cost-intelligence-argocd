@@ -179,6 +179,18 @@ func TestFinish_FailOn(t *testing.T) {
 	}
 }
 
+// A run for a commit that is no longer the pull request's head posts nothing (comment ID 0); the run for
+// the newer commit owns the result, so the older one must not turn the check red.
+func TestFinish_SupersededRunNeverFails(t *testing.T) {
+	t.Parallel()
+
+	outPath := filepath.Join(t.TempDir(), "outputs")
+	require.NoError(t, finish(outPath, prcost.Result{Status: prcost.StatusNone, CommentID: 0}, failOnPartial))
+	raw, err := os.ReadFile(outPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "estimate-status=none\n", "outputs are still written")
+}
+
 func TestExecute_RejectsInvalidFailOn(t *testing.T) {
 	dir := t.TempDir()
 	eventPath := filepath.Join(dir, "event.json")

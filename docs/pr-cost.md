@@ -21,7 +21,7 @@ What it never does:
 - It stores nothing. Neither the Action nor the service records the estimate; the Cost Intelligence tab is unchanged until the pull request is merged and Argo CD syncs it.
 - It never reads live state from the cluster to build the change. Both sides of the comparison come from the manifests Argo CD renders from Git.
 
-The step fails only when the Action cannot run at all: a required input is missing, `apps`, `figures`, `fail-on` or `insecure` is not valid, the workflow event is not a pull request, a GitHub API call fails, or the pull request changes more files than GitHub lists (3,000). A problem with one Application, such as a manifest Argo CD cannot render, is reported in the comment instead (see [Applications that are not estimated](#applications-that-are-not-estimated)).
+Unless [`fail-on`](#fail-when-the-estimate-is-incomplete) is set, the step fails only when the Action cannot run at all: a required input is missing, `apps`, `figures`, `fail-on` or `insecure` is not valid, the workflow event is not a pull request, a GitHub API call fails, or the pull request changes more files than GitHub lists (3,000). A problem with one Application, such as a manifest Argo CD cannot render, is reported in the comment instead (see [Applications that are not estimated](#applications-that-are-not-estimated)).
 
 ## Before you start
 
@@ -193,7 +193,9 @@ By default the step succeeds whatever the status, so a wrong token, an Argo CD t
 - `none` fails the step when `estimate-status` is `none`.
 - `partial` fails it when the status is `partial` or `none`.
 
-The comment and the outputs are written first, so a later step with `if: always()` can still read them. A pull request that is `skipped` never fails.
+`partial` also fails when an Application is listed as not estimated for a reason that does not go away, such as one that deploys to another cluster, so with a standing case like that `none` is the safer setting.
+
+The comment and the outputs are written first, so a later step with `if: always()` can still read them. A pull request that is `skipped` never fails, and neither does a run for a commit that is no longer the pull request's head, which posts no comment.
 
 ## Applications that are not estimated
 
