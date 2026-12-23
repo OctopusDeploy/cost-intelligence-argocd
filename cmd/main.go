@@ -103,7 +103,7 @@ func runAPI(cfg *config.Config, logger *log.Logger) {
 		}
 		serverOpts = append(serverOpts, server.WithClusters(choices))
 		if cfg.KubecostDiscoverClusters {
-			serverOpts = append(serverOpts, server.WithDiscoveredClusters(clusters.Known))
+			serverOpts = append(serverOpts, server.WithDiscoveredClusters(clusters.Known), server.WithDiscoveryRead(clusters.Read))
 		}
 	}
 	if scope := clusterScope(cfg, kubeClient, logger); scope != nil {

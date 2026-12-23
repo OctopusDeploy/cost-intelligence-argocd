@@ -455,6 +455,38 @@ func TestClusterScopedRoutes_ReadOnlyTheClustersTheyList(t *testing.T) {
 	}
 }
 
+func TestClusterScopedRoutes_AnUnlistedClusterIsAnsweredWithACodeTheUICanExplain(t *testing.T) {
+	t.Parallel()
+
+	// A namespace recorded on eks-eu stays listed after the service restarted or lost the cluster in
+	// discovery; opening it names a cluster that is not listed right now.
+	store := &mockStorage{
+		listNamespacesFn: func(_ context.Context) ([]models.NamespaceSummary, error) {
+			return []models.NamespaceSummary{{Namespace: "shop", Cluster: "eks-eu", TotalCost: 5}}, nil
+		},
+		getLatestActualsForNamespaceFn: func(_ context.Context, _ string) ([]models.CostActual, error) {
+			t.Error("a cluster nobody listed must not be read")
+			return nil, nil
+		},
+	}
+	srv := newTestAPIServer(t, store,
+		WithClusters([]ClusterChoice{{ID: "eks-hub", Local: true}}),
+		WithDiscoveredClusters(func() []string { return nil }))
+	gate := asApp(testGateApp.String())
+
+	for _, path := range []string{
+		"/api/cost-analysis/namespace/shop/apps?cluster=eks-eu",
+		"/api/cost-analysis/namespace/shop/orphaned-pods?cluster=eks-eu",
+	} {
+		rr := doRequestWithHeaders(t, srv, http.MethodGet, path, nil, gate)
+
+		assert.Equal(t, http.StatusBadRequest, rr.Code, path)
+		var body map[string]string
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body), path)
+		assert.Equal(t, "cluster_unavailable", body["code"], path)
+	}
+}
+
 func TestClusterScopedRoutes_WithoutAClusterListTheParameterIsIgnored(t *testing.T) {
 	t.Parallel()
 
@@ -487,4 +519,44 @@ func TestConfig_OffersTheClustersTheBackendReports(t *testing.T) {
 
 	rr = doRequestWithHeaders(t, srv, http.MethodGet, "/api/cost-analysis/cluster/overhead?cluster=eks-eu", nil, asApp(testGateApp.String()))
 	assert.NotEqual(t, http.StatusBadRequest, rr.Code, "a discovered cluster can be read")
+}
+
+func TestConfig_SaysWhenTheBackendsClustersWereNotReadYet(t *testing.T) {
+	t.Parallel()
+
+	read := false
+	srv := newTestAPIServer(t, redisStore(),
+		WithClusters([]ClusterChoice{{ID: "eks-hub", Local: true}}),
+		WithDiscoveredClusters(func() []string { return nil }),
+		WithDiscoveryRead(func() bool { return read }))
+	pending := func() bool {
+		rr := doRequestWithHeaders(t, srv, http.MethodGet, "/api/cost-analysis/config", nil, asApp("argocd:redis"))
+		require.Equal(t, http.StatusOK, rr.Code)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
+		_, ok := body["clustersPending"]
+		return ok
+	}
+
+	assert.True(t, pending(), "before the first read, a cluster missing from the list may only not be read yet")
+	read = true
+	assert.False(t, pending(), "once read, the field is gone, as it is without discovery")
+}
+
+func TestConfig_ARead_FinishingWhileTheAnswerIsBuiltDoesNotHideThatTheListIsOld(t *testing.T) {
+	t.Parallel()
+
+	read := false
+	srv := newTestAPIServer(t, redisStore(),
+		WithClusters([]ClusterChoice{{ID: "eks-hub", Local: true}}),
+		// The first read ends while the list is being built, after the names were taken.
+		WithDiscoveredClusters(func() []string { names := []string(nil); read = true; return names }),
+		WithDiscoveryRead(func() bool { return read }))
+
+	rr := doRequestWithHeaders(t, srv, http.MethodGet, "/api/cost-analysis/config", nil, asApp("argocd:redis"))
+
+	require.Equal(t, http.StatusOK, rr.Code)
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
+	assert.Equal(t, true, body["clustersPending"], "the list was built from names read before the flag was true")
 }

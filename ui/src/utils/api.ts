@@ -15,6 +15,12 @@ export interface ClusterChoice {
   local?: boolean;
 }
 
+// The clusters the cluster-wide pages can show, and whether that list is final.
+export interface ClusterList {
+  clusters: ClusterChoice[];
+  complete: boolean;
+}
+
 // Calls go through ArgoCD's extension proxy (/extensions/cost-intel → backend service).
 // This works from any browser context without exposing the backend externally.
 const DEFAULT_BASE_URL = '/extensions/cost-intel';
@@ -332,6 +338,11 @@ export interface DataQuality {
 // available to them.
 export class ClusterAccessError extends Error {}
 
+// ClusterUnavailableError is the service refusing a cluster it does not list right now: just after a
+// restart, or while the cluster is missing from what the cost backend reports. It passes by itself once
+// the cluster is listed again.
+export class ClusterUnavailableError extends Error {}
+
 export interface ChargebackData {
   labelKey: string;
   namespace: string;
@@ -375,6 +386,17 @@ const APPLICATION_LIST_FAILED = 'failed to list Argo CD applications';
 // the background, so an answer given just after it started can miss clusters it finds a minute later.
 const CONFIG_TTL_MS = 60_000;
 
+// The code the service gives with an unlisted cluster (pkg/server ClusterUnavailableCode).
+const CLUSTER_UNAVAILABLE_CODE = 'cluster_unavailable';
+
+function isClusterUnavailable(body: string): boolean {
+  try {
+    return (JSON.parse(body) as { code?: unknown }).code === CLUSTER_UNAVAILABLE_CODE;
+  } catch {
+    return false;
+  }
+}
+
 class CostIntelligenceAPI {
   private baseUrl: string;
   // undefined = not fetched yet; null = fetched but no apps found
@@ -401,7 +423,7 @@ class CostIntelligenceAPI {
   // headers only reach endpoints that reveal nothing about a particular application.
   // The cluster the cluster-wide pages show, empty for the one the service runs in.
   private selectedCluster = '';
-  private clustersRequest: Promise<ClusterChoice[]> | null = null;
+  private clustersRequest: Promise<ClusterList | null> | null = null;
   private clustersRequestAt = 0;
 
   // setCluster picks the cluster the cluster-wide calls read: one of getClusters, or empty for this one.
@@ -423,9 +445,11 @@ class CostIntelligenceAPI {
     return `${url}${url.includes('?') ? '&' : '?'}cluster=${encodeURIComponent(this.selectedCluster)}`;
   }
 
-  // getClusters lists the clusters the cluster-wide pages can show, this one first. Empty when there is
-  // nothing to choose: the cost backend measures only this cluster, or a failure answers none.
-  async getClusters(): Promise<ClusterChoice[]> {
+  // loadClusters lists the clusters the cluster-wide pages can show, this one first, or null when the
+  // service did not answer. An empty list is an answer: the cost backend measures only this cluster.
+  // complete is false while the service has not read the cluster names yet, when the list may lack
+  // clusters that exist.
+  async loadClusters(): Promise<ClusterList | null> {
     if (!this.clustersRequest || Date.now() - this.clustersRequestAt > CONFIG_TTL_MS) {
       this.clustersRequestAt = Date.now();
       this.clustersRequest = (async () => {
@@ -433,16 +457,24 @@ class CostIntelligenceAPI {
         if (!response.ok) {
           // Not kept: a refusal (or a proxy hiccup) must not hide the cluster picker until the answer expires.
           this.clustersRequest = null;
-          return [];
+          return null;
         }
-        const { clusters } = (await response.json()) as { clusters?: ClusterChoice[] };
-        return clusters ?? [];
+        const { clusters, clustersPending } = (await response.json()) as { clusters?: ClusterChoice[]; clustersPending?: boolean };
+        const complete = !clustersPending;
+        // Not kept either: the names are read within seconds, and this answer would hide them for a minute.
+        if (!complete) this.clustersRequest = null;
+        return { clusters: clusters ?? [], complete };
       })().catch(() => {
         this.clustersRequest = null;
-        return [];
+        return null;
       });
     }
     return this.clustersRequest;
+  }
+
+  // getClusters is loadClusters with a failure taken for nothing to choose.
+  async getClusters(): Promise<ClusterChoice[]> {
+    return (await this.loadClusters())?.clusters ?? [];
   }
 
   private clusterConfigRequest: Promise<ClusterConfig> | null = null;
@@ -531,6 +563,9 @@ class CostIntelligenceAPI {
       const body = await response.text();
       if (body) detail = body;
     } catch { /* ignore */ }
+    if (response.status === 400 && isClusterUnavailable(detail)) {
+      throw new ClusterUnavailableError(`${response.status}: ${detail}`);
+    }
     throw new Error(`${response.status}: ${detail}`);
   }
 

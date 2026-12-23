@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CostData, fetchNamespaceApps, fetchNamespaces, NamespaceSummary } from '../utils/api';
+import { ClusterUnavailableError, CostData, fetchNamespaceApps, fetchNamespaces, NamespaceSummary } from '../utils/api';
 import { findNamespace, namespaceKey, splitNamespaceKey } from '../utils/namespaceKey';
 
 export interface UseNamespaceDataResult {
@@ -13,6 +13,9 @@ export interface UseNamespaceDataResult {
   apps: CostData[];
   appsLoading: boolean;
   appsError: string | null;
+  // appsUnavailable is true when the service does not list the selected namespace's cluster right now.
+  // That is not a failure of the request, and it passes once the cluster is listed again.
+  appsUnavailable: boolean;
   reload: () => Promise<void>;
 }
 
@@ -35,6 +38,7 @@ export function useNamespaceData(initialNamespace: string | null = null): UseNam
   const [apps, setApps] = useState<{ namespace: string | null; records: CostData[] }>({ namespace: null, records: [] });
   const [appsLoading, setAppsLoading] = useState(false);
   const [appsError, setAppsError] = useState<string | null>(null);
+  const [appsUnavailable, setAppsUnavailable] = useState(false);
   const appsRequest = useRef(0);
 
   // background is a refresh the viewer did not ask for: it never shows a spinner, and if it fails it
@@ -71,6 +75,7 @@ export function useNamespaceData(initialNamespace: string | null = null): UseNam
     if (!background) {
       setAppsLoading(true);
       setAppsError(null);
+      setAppsUnavailable(false);
     }
     try {
       const { cluster, namespace: name } = splitNamespaceKey(namespace);
@@ -78,11 +83,13 @@ export function useNamespaceData(initialNamespace: string | null = null): UseNam
       if (request === appsRequest.current) {
         setApps({ namespace, records });
         setAppsError(null);
+        setAppsUnavailable(false);
       }
     } catch (err) {
       if (request === appsRequest.current && !background) {
         setApps({ namespace, records: [] });
-        setAppsError(errorMessage(err, 'Failed to fetch namespace apps'));
+        if (err instanceof ClusterUnavailableError) setAppsUnavailable(true);
+        else setAppsError(errorMessage(err, 'Failed to fetch namespace apps'));
       }
     } finally {
       if (request === appsRequest.current && !background) setAppsLoading(false);
@@ -120,6 +127,7 @@ export function useNamespaceData(initialNamespace: string | null = null): UseNam
     apps: apps.namespace === selectedNs ? apps.records : [],
     appsLoading,
     appsError,
+    appsUnavailable,
     reload,
   };
 }

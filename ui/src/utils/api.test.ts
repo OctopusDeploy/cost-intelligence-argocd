@@ -120,6 +120,23 @@ describe('cluster-wide requests', () => {
     expect(headersOf(fetchMock, '/api/cost-analysis/namespaces')).toHaveLength(0);
   });
 
+  it('tell a cluster the service does not list right now from a request that failed', async () => {
+    const apps = (body: unknown): Route => url =>
+      url.includes('/namespace/shop/apps') ? { status: 400, body } : undefined;
+    stubFetch(anyApp, config({ namespace: 'argocd', name: 'cost-intel' }), gateApp('platform'), apps({ error: 'unknown cluster', code: 'cluster_unavailable' }));
+    const { fetchNamespaceApps, ClusterUnavailableError } = await loadApi();
+
+    const unlisted = await fetchNamespaceApps('shop', 'eks-eu').catch(err => err);
+
+    expect(unlisted).toBeInstanceOf(ClusterUnavailableError);
+
+    stubFetch(anyApp, config({ namespace: 'argocd', name: 'cost-intel' }), gateApp('platform'), apps({ error: 'unknown cluster' }));
+    const other = await fetchNamespaceApps('shop', 'eks-eu').catch(err => err);
+
+    expect(other).not.toBeInstanceOf(ClusterUnavailableError);
+    expect(other.message).toContain('400');
+  });
+
   it('try again after a failure, so access granted later takes effect without a page reload', async () => {
     let project: string | null = null;
     const fetchMock = stubFetch(
@@ -318,6 +335,18 @@ describe('the cluster parts of /config', () => {
 
     expect(await api.getClusters()).toEqual([]);
     expect(await api.getClusters()).toEqual([{ id: 'eks-prod' }]);
+    expect(headersOf(fetchMock, '/api/cost-analysis/config')).toHaveLength(2);
+  });
+
+  it('reports an answer given before the cluster names were read as not complete, and asks again at once', async () => {
+    const fetchMock = stubFetch(
+      anyApp,
+      discovery([{ clusters: [], clustersPending: true }, { clusters: [{ id: 'eks-prod' }] }]),
+    );
+    const { default: api } = await loadApi();
+
+    expect(await api.loadClusters()).toEqual({ clusters: [], complete: false });
+    expect(await api.loadClusters()).toEqual({ clusters: [{ id: 'eks-prod' }], complete: true });
     expect(headersOf(fetchMock, '/api/cost-analysis/config')).toHaveLength(2);
   });
 
