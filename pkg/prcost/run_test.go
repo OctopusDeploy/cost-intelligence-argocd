@@ -390,6 +390,43 @@ func TestSummarizeEstimates(t *testing.T) {
 			}},
 			wantStatus: StatusPartial, wantEstimated: 1, wantTotal: 80,
 		},
+		// An application with no change adds no evidence: it neither prices anything nor leaves anything
+		// unpriced, so the status is what the other applications alone would give.
+		{
+			name:       "an unchanged application beside a priced one",
+			estimates:  []AppEstimate{{App: app}, {App: app, Cost: models.ChangeCost{MonthlyChange: 80, Workloads: []models.WorkloadChange{priced(80)}}}},
+			wantStatus: StatusComplete, wantEstimated: 2, wantTotal: 80,
+		},
+		{
+			name:       "an unchanged application beside one that could not be estimated",
+			estimates:  []AppEstimate{{App: app}},
+			skipped:    1,
+			wantStatus: StatusNone,
+		},
+		{
+			name:       "an unchanged application beside a priced one and one that could not be estimated",
+			estimates:  []AppEstimate{{App: app}, {App: app, Cost: models.ChangeCost{MonthlyChange: 80, Workloads: []models.WorkloadChange{priced(80)}}}},
+			skipped:    1,
+			wantStatus: StatusPartial, wantEstimated: 1, wantTotal: 80,
+		},
+		{
+			name:       "an unchanged application beside one whose changed workloads were not priced",
+			estimates:  []AppEstimate{{App: app}, {App: app, Cost: models.ChangeCost{Workloads: []models.WorkloadChange{unpriced}}}},
+			wantStatus: StatusNone,
+		},
+		{
+			name:       "an unchanged application beside one whose only change is an unpriced resource",
+			estimates:  []AppEstimate{{App: app}, {App: app, UnpricedChanges: []string{"nvidia.com/gpu"}}},
+			wantStatus: StatusNone,
+		},
+		{
+			name: "an application whose only change is an unpriced resource beside a priced one",
+			estimates: []AppEstimate{
+				{App: app, UnpricedChanges: []string{"nvidia.com/gpu"}},
+				{App: app, Cost: models.ChangeCost{MonthlyChange: 80, Workloads: []models.WorkloadChange{priced(80)}}},
+			},
+			wantStatus: StatusPartial, wantEstimated: 1, wantTotal: 80,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

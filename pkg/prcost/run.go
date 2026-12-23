@@ -38,9 +38,9 @@ type EstimateStatus string
 const (
 	// StatusComplete: every changed workload of every matched application was priced, or nothing changed.
 	StatusComplete EstimateStatus = "complete"
-	// StatusPartial: some of the change was priced; the monthly change covers only that part.
+	// StatusPartial: part of the change was priced and part was not; the monthly change covers only the priced part.
 	StatusPartial EstimateStatus = "partial"
-	// StatusNone: none of the change could be priced, so there is no monthly change.
+	// StatusNone: something changed, or an application failed, and none of it could be priced, so there is no monthly change.
 	StatusNone EstimateStatus = "none"
 	// StatusSkipped: the pull request was not estimated at all, as it comes from a fork or Dependabot.
 	StatusSkipped EstimateStatus = "skipped"
@@ -224,27 +224,37 @@ func estimateApp(ctx context.Context, argocd ArgoCD, app models.AppRef, baseSHA,
 	}, nil
 }
 
-// summarizeEstimates returns how much of the change was priced, how many applications have an estimate
-// (fully or in part), and their total monthly change. It uses the comment's own rules, so the outputs
-// agree with the comment: an application with no change has a known change of zero, unless a resource
-// that is not priced, such as a GPU, changed.
+// summarizeEstimates returns how much of the change was priced, how many applications have an estimate,
+// and their total monthly change. The status describes the change, not the applications: an application
+// with no change adds no evidence either way, so only what changed decides it.
+//   - complete: everything that changed was priced, or nothing changed.
+//   - partial: at least one workload was priced and something else was not (an application that could not
+//     be estimated, a workload or a resource such as a GPU that is not priced).
+//   - none: something changed, or an application failed, and nothing was priced.
+//
+// With partial or none, appsEstimated counts the applications with a priced workload, and none has no
+// total. With complete it also counts the applications whose known change is zero.
 func summarizeEstimates(estimates []AppEstimate, skipped int) (status EstimateStatus, appsEstimated int, total float64) {
 	complete := skipped == 0
+	pricedApps, unchangedApps := 0, 0
 	for _, a := range estimates {
 		ev := evaluateApp(a)
 		if !ev.complete {
 			complete = false
 		}
-		if ev.pricedCount > 0 || (len(a.Cost.Workloads) == 0 && len(a.Cost.Skipped) == 0 && len(a.UnpricedChanges) == 0) {
-			appsEstimated++
+		switch {
+		case ev.pricedCount > 0:
+			pricedApps++
 			total += a.Cost.MonthlyChange
+		case len(a.Cost.Workloads) == 0 && len(a.Cost.Skipped) == 0 && len(a.UnpricedChanges) == 0:
+			unchangedApps++
 		}
 	}
 	switch {
 	case complete:
-		return StatusComplete, appsEstimated, total
-	case appsEstimated > 0:
-		return StatusPartial, appsEstimated, total
+		return StatusComplete, pricedApps + unchangedApps, total
+	case pricedApps > 0:
+		return StatusPartial, pricedApps, total
 	default:
 		return StatusNone, 0, 0
 	}
