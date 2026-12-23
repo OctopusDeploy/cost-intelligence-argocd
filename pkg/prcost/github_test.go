@@ -401,3 +401,13 @@ func TestGitHubClient_HeadIsCurrent(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, current, "a newer commit was pushed since the run started")
 }
+
+// A test server closes the idle connections of http.DefaultTransport when it shuts down, so a
+// client sharing that transport can lose a request to another test's cleanup.
+func TestNewGitHubClient_HasItsOwnTransport(t *testing.T) {
+	t.Parallel()
+	transport, ok := NewGitHubClient("", "gh-token", "").httpClient.Transport.(*http.Transport)
+	require.True(t, ok, "the client has no transport of its own")
+	assert.NotSame(t, http.DefaultTransport, transport)
+	assert.NotNil(t, transport.Proxy, "the runner's proxy settings still apply")
+}

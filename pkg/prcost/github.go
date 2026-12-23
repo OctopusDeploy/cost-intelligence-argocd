@@ -139,7 +139,11 @@ func NewGitHubClient(apiURL, token, commentAuthor string) *GitHubClient {
 		apiURL:        strings.TrimRight(cmp.Or(strings.TrimSpace(apiURL), defaultGitHubAPIURL), "/"),
 		token:         token,
 		commentAuthor: strings.TrimSpace(commentAuthor),
-		httpClient:    &http.Client{Timeout: defaultHTTPTimeout},
+		// Its own transport, like the Argo CD client: nothing else closes its connections.
+		httpClient: &http.Client{
+			Timeout:   defaultHTTPTimeout,
+			Transport: http.DefaultTransport.(*http.Transport).Clone(),
+		},
 	}
 }
 
