@@ -96,6 +96,9 @@ spec:
               key: token
         - name: ARGOCD_NAMESPACE
           value: {{ .Values.argoCd.namespace | quote }}
+        # The image has no home directory for the user below, and kubectl keeps its cache there.
+        - name: HOME
+          value: /tmp
         command:
         - /bin/sh
         - -c
@@ -121,6 +124,8 @@ spec:
             -p "{\"data\":{\"$KEY\":\"$WANT\"}}"
           echo "Copied the webhook token into $SECRET ($KEY). Argo CD Notifications reads it on its next settings reload; restart argocd-notifications-controller if webhooks still get a 401."
         securityContext:
+          # runAsNonRoot needs a user the kubelet can see: the image sets none, so it would run as root and be refused.
+          runAsUser: 1000
           runAsNonRoot: true
           allowPrivilegeEscalation: false
           capabilities:
