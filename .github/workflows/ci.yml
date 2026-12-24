@@ -176,6 +176,24 @@ jobs:
             --set postgres.auth.password=ci-test \
             --set metrics.serviceMonitor.enabled=true --set metrics.prometheusRule.enabled=true
 
+      # The option is off by default, so nothing else renders its four objects or its failure.
+      - name: Template (share the webhook token)
+        run: |
+          set -euo pipefail
+          args=(--set postgres.auth.password=ci-test
+                --set features.autoPatchArgoCd=false --set features.argoCd.shareWebhookToken=true)
+          helm template cost-intelligence-argocd ./helm "${args[@]}" --set webhook.existingSecret=webhook-token \
+            --show-only templates/share-webhook-token.yaml > share-webhook-token.yaml
+          for kind in ServiceAccount Role RoleBinding Job; do
+            grep -qx "kind: $kind" share-webhook-token.yaml || { echo "The chart does not render a $kind"; exit 1; }
+          done
+          test "$(grep -c '^kind: ' share-webhook-token.yaml)" = 4
+          # A token generated at each render would never match the one Argo CD holds, so the chart refuses.
+          if helm template cost-intelligence-argocd ./helm "${args[@]}" > /dev/null 2> share-webhook-token.err; then
+            echo "The chart rendered without webhook.existingSecret"; exit 1
+          fi
+          grep -q "needs webhook.existingSecret" share-webhook-token.err
+
   # Each step is a Makefile target, so the same check runs locally with `make <target>`. The tools
   # run in containers whose versions are pinned in the Makefile.
   lint:
