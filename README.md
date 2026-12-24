@@ -5,7 +5,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/OctopusDeploy/cost-intelligence-argocd?include_prereleases)](https://github.com/OctopusDeploy/cost-intelligence-argocd/releases)
 
-Cost Intelligence for Argo CD shows what each Argo CD application actually costs, in a **Cost Intelligence** tab inside the Argo CD UI. After every successful sync, and again every day, it asks [OpenCost](https://www.opencost.io) what the application's pods cost and keeps the result, so application owners see their cost where they already work. You need Argo CD and OpenCost running in the same cluster, and only the applications Argo CD deploys to that cluster are measured. If Argo CD also manages other clusters, the tab of an application deployed there says it is not measured, unless you use Kubecost (see below). The service can read [Kubecost](https://www.kubecost.com) 3.1 with its aggregator instead of OpenCost (experimental). One aggregator then answers for every cluster it knows, so the applications Argo CD deploys to those clusters are measured too ([Limits and requirements](docs/limits-and-requirements.md#only-this-cluster-is-measured), [Configuration](docs/configuration.md#backend)).
+Cost Intelligence for Argo CD shows what each Argo CD application actually costs, in a **Cost Intelligence** tab inside the Argo CD UI. After every successful sync, and again every day, it asks [OpenCost](https://www.opencost.io) what the application's pods cost and keeps the result, so application owners see their cost where they already work. You need Argo CD and OpenCost running in the same cluster, and only the applications Argo CD deploys to that cluster are measured. If Argo CD also manages other clusters, the tab of an application deployed there says it is not measured, unless you use Kubecost (see below). The service can read [Kubecost](https://www.kubecost.com) 3.1 with its aggregator instead of OpenCost. One aggregator then answers for every cluster it knows, so the applications Argo CD deploys to those clusters are measured too ([Limits and requirements](docs/limits-and-requirements.md#only-this-cluster-is-measured), [Configuration](docs/configuration.md#backend)).
 
 ![Actual costs: monthly cost, change since the last sync, rightsizing advice, cost breakdown and resource efficiency](docs/images/actual-costs.webp)
 
@@ -15,7 +15,7 @@ To see the plugin before you install it, `scripts/demo.sh up` creates a local k3
 
 ## Quick start
 
-Requires Argo CD 3.4, 3.5 or 3.6 on a Kubernetes version it supports, OpenCost 1.121.1+ (or Kubecost 3.1 with its aggregator, experimental) and Helm 3.8+ ([Limits and requirements](docs/limits-and-requirements.md)). If you do not have OpenCost yet, start with [Install OpenCost first](docs/installation.md#install-opencost-first). To use Kubecost, set `openCost.provider=kubecost` and the other `openCost.*` values in [Configuration](docs/configuration.md#backend).
+Requires Argo CD 3.4, 3.5 or 3.6 on a Kubernetes version it supports, OpenCost 1.121.1+ (or Kubecost 3.1 with its aggregator) and Helm 3.8+ ([Limits and requirements](docs/limits-and-requirements.md)). If you do not have OpenCost yet, start with [Install OpenCost first](docs/installation.md#install-opencost-first). To use Kubecost, set `openCost.provider=kubecost` and the other `openCost.*` values in [Configuration](docs/configuration.md#backend).
 
 <!-- The release workflow fails a release tag that does not match the --version below. -->
 ```bash

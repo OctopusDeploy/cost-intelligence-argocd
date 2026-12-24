@@ -340,7 +340,7 @@
         "provider": {
           "type": "string",
           "enum": ["opencost", "kubecost"],
-          "description": "The service baseURL points at (COST_PROVIDER). Kubecost support is experimental."
+          "description": "The service baseURL points at (COST_PROVIDER)."
         },
         "kubecostClusterID": {
           "type": "string",

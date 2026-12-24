@@ -39,7 +39,7 @@ The hook does not change Kubernetes RBAC for Argo CD. The webhook is sent only f
 | A Kubernetes cluster | Any cluster Argo CD supports. OpenCost measures only the cluster it runs in, so Cost Intelligence measures only the applications Argo CD deploys to this cluster. If Argo CD also manages other clusters, applications deployed there are not measured, and their tab says so, unless you use [Kubecost](#use-kubecost-instead-of-opencost); see [Limits and requirements](limits-and-requirements.md#only-this-cluster-is-measured). |
 | Argo CD 3.4, 3.5 or 3.6 | The plugin uses the proxy extension feature, which the hook turns on. `argocd-notifications-controller` must be running in `argoCd.namespace`. |
 | OpenCost 1.121.1 or later | The backend and exporter call it on port 9003. The default URL is `http://opencost.opencost:9003`. If you do not have it yet, see [Install OpenCost first](#install-opencost-first). OpenCost's Prometheus must also scrape OpenCost, or applications can show $0 next to their namespace's cost. |
-| Kubecost 3.1 with its aggregator, instead of OpenCost | Experimental. For installations that already run Kubecost, or that need several clusters in one view. See [Use Kubecost instead of OpenCost](#use-kubecost-instead-of-opencost). |
+| Kubecost 3.1 with its aggregator, instead of OpenCost | For installations that already run Kubecost, or that need several clusters in one view. See [Use Kubecost instead of OpenCost](#use-kubecost-instead-of-opencost). |
 | Helm 3.8 or later | The chart is published as an OCI artifact. |
 | Cluster-admin | The chart creates ClusterRoles, and the hook patches resources in the Argo CD namespace. |
 | A default StorageClass | The bundled PostgreSQL claims a 20 GiB PVC. Without a default class, set `postgres.persistence.storageClassName`. |
@@ -117,7 +117,7 @@ It runs as `opencost` in the `opencost` namespace, so the default OpenCost URL w
 
 ### Use Kubecost instead of OpenCost
 
-Experimental. The service can read [Kubecost](https://www.kubecost.com) 3.1 instead of OpenCost, which is how it measures Argo CD applications on several clusters: one Kubecost aggregator answers for every cluster it knows. Skip this section if you use OpenCost. Kubecost has no equivalent for some OpenCost data, and those features show as unavailable. Each setting is described in [Backend](configuration.md#backend).
+The service can read [Kubecost](https://www.kubecost.com) 3.1 instead of OpenCost, which is how it measures Argo CD applications on several clusters: one Kubecost aggregator answers for every cluster it knows. Skip this section if you use OpenCost. Features Kubecost has no equivalent for show as unavailable. Each setting is described in [Backend](configuration.md#backend).
 
 Three values are needed. In a values file:
 

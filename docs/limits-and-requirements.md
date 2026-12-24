@@ -8,7 +8,7 @@ What Cost Intelligence for Argo CD runs on and what it does not do, to check bef
 |---|---|---|
 | Argo CD | 3.4, 3.5 and 3.6 | 3.6.0-rc4 |
 | OpenCost | 1.121.1+ (the label picker on Chargeback needs 1.120.3+) | 1.121.3 |
-| Kubecost (optional, experimental) | 3.1 with its aggregator, instead of OpenCost | 3.1 |
+| Kubecost (optional) | 3.1 with its aggregator, instead of OpenCost | 3.1 |
 | Kubernetes | Any version Argo CD supports (Argo CD tests 3.4 on 1.32 to 1.35, 3.5 on 1.33 to 1.36, and 3.6 on 1.34 to 1.37) | 1.31 (k3s) |
 | Helm | 3.8+ | 4.2.0 |
 | PostgreSQL | The bundled `postgres:15-alpine`, or an external instance | 15 |

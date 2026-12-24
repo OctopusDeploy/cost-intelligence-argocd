@@ -214,7 +214,7 @@ openCost:
   # Default assumes OpenCost is installed in 'opencost' namespace
   baseURL: http://opencost.opencost:9003
   timeout: 10s
-  # The service baseURL points at: opencost, or kubecost (Kubecost 3.1, experimental).
+  # The service baseURL points at: opencost, or kubecost (Kubecost 3.1).
   # For Kubecost, through its cost-analyzer frontend the URL ends in /model, for example
   # http://kubecost-cost-analyzer.kubecost:9090/model. The aggregator service answers on its own port
   # without that prefix, for example http://kubecost-aggregator.kubecost:9004.
