@@ -158,3 +158,17 @@ kubectl exec postgres-0 -n cost-intelligence -- \
 ```
 
 The service prunes `cost_daily` itself, down to `costIntelligence.dailyHistoryDays`. Pruning `cost_actuals` also drops the latest record of any application that has not synced in that period.
+
+### Rolling back
+
+The backend applies migrations when it starts and never undoes them. A rollback therefore leaves the database at the newer schema, and the older release has to start on it.
+
+- **Safe: a release that already contains the newer-schema fix.** It sees a schema version it does not know, logs that a newer release migrated the database, and starts without touching the schema. Migrations are meant to stay additive for one release, so it reads and writes the columns it knows and ignores the new ones. This holds for a rollback by one release; further back is not covered.
+- **Not possible: v0.2.0 and earlier.** They exit at startup on a database migrated by a later release, with `no migration found for version N`. Before rolling back to one of them, either restore a backup taken before the upgrade, or undo the newer migrations first. Migrations 011 (the `cluster` column), 012 (`cost_daily.coverage_hours`) and 013 (the index on `cluster`) have down files, and the tests check that migrating down from 13 to 10 leaves the version 10 schema. The backend has no command to run them, though, so doing it by hand has not been tested end to end. Take a backup first, and follow these rules:
+    - Stop every replica of the newer release, and keep anything from restarting it, until the older image is selected. A running newer replica fails on the dropped columns, and a restarting one applies the migrations again.
+    - Run the three down files and the update of the version in `schema_migrations` (to 10) in one transaction, so a failure leaves the schema and its recorded version together.
+    - The down files drop the columns, and with them every stored value: the cluster of each cost record and the hours each day of history covers. Migrating up again recreates the columns empty, so cluster attribution and the month's run rate for existing records lose that detail until new measurements replace it. The cost figures themselves stay.
+
+A release that rolls back does not update the newer columns, so a record it rewrites keeps the values those columns had before the rollback.
+
+Rolling back with a backup loses every record written since the backup. Rolling back to a release that contains the fix loses no records, and the newer columns stay as they were.

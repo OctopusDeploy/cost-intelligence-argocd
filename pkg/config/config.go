@@ -229,6 +229,9 @@ func (c *Config) Validate() error {
 	if c.MetricsPort != 0 && c.MetricsPort == c.Server.Port {
 		return fmt.Errorf("METRICS_PORT and SERVER_PORT are both %d: metrics need a port of their own", c.MetricsPort)
 	}
+	if c.Database.MaxOpen == 1 {
+		return errors.New("DB_MAX_OPEN_CONNS 1 is too small: the schema migration needs two connections at once; use 2 or more, or leave it unset")
+	}
 	if c.DailyHistoryDays < 0 {
 		return errors.New("DAILY_HISTORY_DAYS must not be negative; 0 turns daily cost history off")
 	}

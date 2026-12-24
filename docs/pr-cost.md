@@ -17,11 +17,11 @@ The comment shows, for each Application with a changed workload, its monthly cos
 
 What it never does:
 
-- It never fails the check because of cost. A pull request over budget gets an alert in the comment; the step still succeeds. To act on the cost, read the [outputs](#outputs) in a later step.
+- It never fails the check because of cost. A pull request over budget gets an alert in the comment; the step still succeeds. To act on the cost, read the [outputs](#outputs) in a later step. By default it does not fail because of how much of the change could be priced either; `fail-on` makes it do so ([Fail when the estimate is incomplete](#fail-when-the-estimate-is-incomplete)).
 - It stores nothing. Neither the Action nor the service records the estimate; the Cost Intelligence tab is unchanged until the pull request is merged and Argo CD syncs it.
 - It never reads live state from the cluster to build the change. Both sides of the comparison come from the manifests Argo CD renders from Git.
 
-The step fails only when the Action cannot run at all: a required input is missing, `apps`, `figures` or `insecure` is not valid, the workflow event is not a pull request, a GitHub API call fails, or the pull request changes more files than GitHub lists (3,000). A problem with one Application, such as a manifest Argo CD cannot render, is reported in the comment instead (see [Applications that are not estimated](#applications-that-are-not-estimated)).
+Unless [`fail-on`](#fail-when-the-estimate-is-incomplete) is set, the step fails only when the Action cannot run at all: a required input is missing, `apps`, `figures`, `fail-on` or `insecure` is not valid, the workflow event is not a pull request, a GitHub API call fails, or the pull request changes more files than GitHub lists (3,000). A problem with one Application, such as a manifest Argo CD cannot render, is reported in the comment instead (see [Applications that are not estimated](#applications-that-are-not-estimated)).
 
 ## Before you start
 
@@ -131,16 +131,28 @@ Use the `pull_request` event. Any event without a pull request fails the step. U
 | `comment-author` | empty | Login of the account that posts the comment, used to find it again. Set it to `<app-slug>[bot]` when `github-token` is a GitHub App installation token. Empty: the token's own user, or `github-actions[bot]` when the token cannot read its user, as with the default token. |
 | `extension-path` | `/extensions/cost-intel` | Path of the Cost Intelligence extension on the Argo CD server. Change it only if you registered the extension under another name. |
 | `argocd-namespace` | `argocd` | Namespace for Applications listed in `apps` without one. |
+| `fail-on` | `never` | `never` never fails the step because of the estimate. `none` fails it when nothing could be priced. `partial` fails it when any of the change could not be priced ([Fail when the estimate is incomplete](#fail-when-the-estimate-is-incomplete)). |
 | `insecure` | `false` | `true` skips TLS certificate verification for Argo CD, for a server with a self-signed certificate. |
 
 ### Outputs
 
 | Output | Meaning |
 |---|---|
-| `estimate-status` | How much of the change was priced: `complete` (all of it, or nothing changed), `partial` (some of it), `none` (none of it) or `skipped` (the pull request was [skipped](#pull-requests-that-are-skipped)). |
+| `estimate-status` | How much of the change was priced: `complete`, `partial`, `none` or `skipped` (the pull request was [skipped](#pull-requests-that-are-skipped)). See [What the status means](#what-the-status-means). |
 | `monthly-change` | Total monthly change of the Applications that were priced, in dollars with two decimals, such as `42.50` or `-12.00`. Empty when the status is `none` or `skipped`, so a later step cannot read an unpriced pull request as one that changes nothing. With `partial`, it covers only the part that was priced. |
-| `apps-estimated` | Number of Applications with an estimate, in full or in part. |
+| `apps-estimated` | Number of Applications with an estimate. With `complete`, those whose change is zero count too; with `partial`, only those with a priced workload; with `none`, `0`. |
 | `comment-id` | ID of the comment posted or updated, or `0` when none was. |
+
+#### What the status means
+
+The status describes the change in the pull request, not the Applications that were checked. An Application with no change counts neither for nor against it.
+
+- `complete`: everything that changed was priced, or nothing changed. `monthly-change` is the full change, and `0.00` means no change in cost.
+- `partial`: at least one workload was priced and something else was not: an Application that could not be estimated, a workload that is not priced, or a GPU. `monthly-change` covers only the priced part, so `0.00` there is a priced total of zero, not a missing figure.
+- `none`: something changed, or an Application could not be estimated, and nothing was priced. `monthly-change` is empty.
+- `skipped`: the pull request was not estimated.
+
+A pull request that changes one Application's workloads and leaves another untouched is `complete`. A pull request whose only change is a GPU request, or one that no Application could be estimated for, is `none`, even when other Applications in `apps` have no change.
 
 A pull request that touches none of the paths in `apps` gets no comment and ends with `estimate-status` `complete`, `monthly-change` `0.00` and `comment-id` `0`. If an earlier push to it had touched them, the comment it got is updated to show no change, and `comment-id` is that comment's ID, or `0` if a newer commit was pushed in the meantime.
 
@@ -168,6 +180,23 @@ An Application is estimated when at least one changed file matches one of its pa
 
 GitHub gives no repository secrets to a pull request opened from a fork or to a run Dependabot triggers, so the Action has no Argo CD token there. It skips both, and any pull request Dependabot opened, before it reads its inputs, posts nothing, and ends with `estimate-status` `skipped` and an empty `monthly-change`. The step succeeds.
 
+### Fail when the estimate is incomplete
+
+By default the step succeeds whatever the status, so a wrong token, an Argo CD that cannot be reached or an Application that cannot be rendered all end with a green check and a status of `none`. To make the step fail instead, set `fail-on`:
+
+```yaml
+      - uses: OctopusDeploy/cost-intelligence-argocd@<commit-sha> # <release tag>
+        with:
+          fail-on: none # or: partial
+```
+
+- `none` fails the step when `estimate-status` is `none`.
+- `partial` fails it when the status is `partial` or `none`.
+
+`partial` also fails when an Application is listed as not estimated for a reason that does not go away, such as one that deploys to another cluster, so with a standing case like that `none` is the safer setting.
+
+The comment and the outputs are written first, so a later step with `if: always()` can still read them. A pull request that is `skipped` never fails, and neither does a run for a commit that is no longer the pull request's head, which posts no comment.
+
 ## Applications that are not estimated
 
 An Application that cannot be estimated is listed under "Not estimated" in the comment with a short reason, and the rest of the pull request is still estimated. The estimate is then `partial`, or `none` if no Application was estimated. An Application is not estimated when:
@@ -181,7 +210,7 @@ For the last group, the comment gives only the kind of failure; the full error i
 
 ## What a partial estimate leaves out
 
-The Action prices CPU and memory requests and replicas of Deployments, StatefulSets, DaemonSets, ReplicaSets, Argo Rollouts, Jobs and CronJobs. Workloads a HorizontalPodAutoscaler or a KEDA ScaledObject scales are priced at the pods measured, not at the replicas in the manifest. Some changes are not priced. When a pull request makes one of them, `estimate-status` is `partial` if something else in it was priced, and `none`, with an empty `monthly-change`, if nothing was:
+The Action prices CPU and memory requests and replicas of Deployments, StatefulSets, DaemonSets, ReplicaSets, Argo Rollouts, Jobs and CronJobs. Workloads a HorizontalPodAutoscaler or a KEDA ScaledObject scales are priced at the pods measured, not at the replicas in the manifest. Some changes are not priced. When a pull request makes one of them, `estimate-status` is `partial` if something else in it was priced, and `none`, with an empty `monthly-change`, if nothing was priced (an Application with no change does not count as priced):
 
 - Requests for GPUs and other extended resources, such as `nvidia.com/gpu`. A pull request that changes them gets a note naming the resource.
 - Resources set for the whole pod instead of per container. The workload is listed as not priced.

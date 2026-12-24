@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"strings"
@@ -690,28 +691,44 @@ func TestListCloudEstimates_BeforeTheMigrations(t *testing.T) {
 // connection to it. It lets a test write rows the way an older release did before migrating them.
 func newDatabaseAt(t *testing.T, version uint) (*sql.DB, *migrate.Migrate) {
 	t.Helper()
+	db := openDatabase(t, createDatabase(t))
+
+	conn, err := db.Conn(context.Background())
+	require.NoError(t, err)
+	m, err := newMigrator(context.Background(), conn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = m.Close() })
+	if version > 0 {
+		require.NoError(t, m.Migrate(version))
+	}
+	return db, m
+}
+
+// createDatabase makes an empty database for one test and returns its URL.
+func createDatabase(t *testing.T) string {
+	t.Helper()
 	ctx := context.Background()
 
 	name := "migration_" + strings.ToLower(strings.NewReplacer("/", "_", "-", "_").Replace(t.Name()))
 	_, err := testStorage.db.ExecContext(ctx, "CREATE DATABASE "+name)
 	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = testStorage.db.ExecContext(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
+	})
 
 	u, err := url.Parse(testDSN)
 	require.NoError(t, err)
 	u.Path = "/" + name
-	db, err := sql.Open("postgres", u.String())
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		_ = db.Close()
-		_, _ = testStorage.db.ExecContext(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
-	})
+	return u.String()
+}
 
-	m, err := newMigrator(db)
+// openDatabase opens its own connection pool, as each replica does.
+func openDatabase(t *testing.T, dsn string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("postgres", dsn)
 	require.NoError(t, err)
-	if version > 0 {
-		require.NoError(t, m.Migrate(version))
-	}
-	return db, m
+	t.Cleanup(func() { _ = db.Close() })
+	return db
 }
 
 func exec(t *testing.T, db *sql.DB, query string) {
@@ -1046,6 +1063,10 @@ func TestListLatestActuals_OneRecordPerApplication(t *testing.T) {
 		ID: "api-1", ApplicationName: "api", ApplicationNamespace: "argocd", DeploymentNamespace: "api",
 		SyncTimestamp: now, MeasuredAt: now, App: &models.AppMeasurement{Controllers: controllers},
 	}))
+	require.NoError(t, testStorage.SaveActual(ctx, &models.CostActual{
+		ID: "hub-1", ApplicationName: "loki", ApplicationNamespace: "argocd", DeploymentNamespace: "monitoring",
+		Cluster: "eks-eu", SyncTimestamp: now, MeasuredAt: now,
+	}))
 	// Unreachable: no request can name an Application without a namespace.
 	require.NoError(t, testStorage.SaveActual(ctx, &models.CostActual{
 		ID: "orphan", ApplicationName: "lost", DeploymentNamespace: "lost", SyncTimestamp: now, MeasuredAt: now,
@@ -1058,8 +1079,10 @@ func TestListLatestActuals_OneRecordPerApplication(t *testing.T) {
 	for _, actual := range got {
 		byApp[actual.ApplicationNamespace+":"+actual.ApplicationName] = actual
 	}
-	require.Len(t, byApp, 3)
-	assert.Len(t, got, 3)
+	require.Len(t, byApp, 4)
+	assert.Len(t, got, 4)
+	assert.Equal(t, "eks-eu", byApp["argocd:loki"].Cluster, "the cluster a record was measured in comes with it")
+	assert.Empty(t, byApp["argocd:api"].Cluster)
 	assert.Equal(t, "web-a2", byApp["team-a:web"].DeploymentNamespace, "an application's latest record wins")
 	assert.Nil(t, byApp["team-a:web"].App)
 	require.NotNil(t, byApp["argocd:api"].App)
@@ -1315,6 +1338,8 @@ VALUES ('old', 'web', 'argocd', '2026-10-01 10:00:00', '2026-10-01 10:05:00', 1)
 	var cluster string
 	require.NoError(t, db.QueryRowContext(context.Background(), "SELECT cluster FROM cost_actuals WHERE id = 'old'").Scan(&cluster))
 	assert.Empty(t, cluster, "an existing record has no cluster")
+	assert.NotContains(t, indexNames(t, db), "idx_cost_actuals_cluster_deployment_namespace",
+		"the index is built by migration 013, so adding the column does not hold the table while it builds")
 	exec(t, db, `INSERT INTO cost_actuals (id, application_name, application_namespace, sync_timestamp, measured_at, total_monthly_cost, cluster)
 VALUES ('new', 'api', 'argocd', '2026-10-02 10:00:00', '2026-10-02 10:00:00', 1, 'eu')`)
 
@@ -1322,4 +1347,227 @@ VALUES ('new', 'api', 'argocd', '2026-10-02 10:00:00', '2026-10-02 10:00:00', 1,
 	var count int
 	require.NoError(t, db.QueryRowContext(context.Background(), "SELECT count(*) FROM cost_actuals").Scan(&count))
 	assert.Equal(t, 2, count, "down keeps every record")
+}
+
+func TestMigration013_BuildsTheClusterIndexAndDownDropsIt(t *testing.T) {
+	db, m := newDatabaseAt(t, 12)
+	exec(t, db, `INSERT INTO cost_actuals (id, application_name, application_namespace, sync_timestamp, measured_at, total_monthly_cost)
+VALUES ('old', 'web', 'argocd', '2026-10-01 10:00:00', '2026-10-01 10:05:00', 1)`)
+
+	require.NoError(t, m.Migrate(13))
+	assert.Contains(t, indexNames(t, db), "idx_cost_actuals_cluster_deployment_namespace")
+	var valid bool
+	require.NoError(t, db.QueryRowContext(context.Background(),
+		`SELECT indisvalid FROM pg_index WHERE indexrelid = 'idx_cost_actuals_cluster_deployment_namespace'::regclass`).Scan(&valid))
+	assert.True(t, valid)
+	version, dirty := schemaVersion(t, db)
+	assert.Equal(t, uint(13), version)
+	assert.False(t, dirty)
+
+	require.NoError(t, m.Migrate(12))
+	assert.NotContains(t, indexNames(t, db), "idx_cost_actuals_cluster_deployment_namespace")
+}
+
+// A database that already has the index, from a build of 0.3.0 that created it in migration 011, keeps it.
+func TestMigration013_IndexAlreadyThere_IsLeftAlone(t *testing.T) {
+	db, m := newDatabaseAt(t, 12)
+	exec(t, db, `CREATE INDEX idx_cost_actuals_cluster_deployment_namespace ON cost_actuals (cluster, deployment_namespace, measured_at DESC)`)
+
+	require.NoError(t, m.Migrate(13))
+
+	version, dirty := schemaVersion(t, db)
+	assert.Equal(t, uint(13), version)
+	assert.False(t, dirty)
+}
+
+// The point of building the index concurrently: a sync that records its cost while the index builds is not
+// held up. The build waits for the transaction open before it, and the write goes through meanwhile.
+func TestMigration013_WritesProceedWhileTheIndexBuilds(t *testing.T) {
+	db, m := newDatabaseAt(t, 12)
+	ctx := context.Background()
+
+	open, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = open.Rollback() })
+	_, err = open.ExecContext(ctx, `INSERT INTO cost_actuals (id, application_name, application_namespace, sync_timestamp, measured_at, total_monthly_cost)
+VALUES ('open', 'web', 'argocd', now(), now(), 1)`)
+	require.NoError(t, err)
+
+	built := make(chan error, 1)
+	go func() { built <- m.Migrate(13) }()
+	require.Eventually(t, func() bool {
+		var n int
+		err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND query ILIKE '%CREATE INDEX CONCURRENTLY%' AND wait_event_type IS NOT NULL`).Scan(&n)
+		return err == nil && n == 1
+	}, 10*time.Second, 50*time.Millisecond, "the build is running and waiting for the open transaction")
+
+	write, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, err = db.ExecContext(write, `INSERT INTO cost_actuals (id, application_name, application_namespace, sync_timestamp, measured_at, total_monthly_cost)
+VALUES ('during', 'api', 'argocd', now(), now(), 1)`)
+	require.NoError(t, err, "a write is not blocked by the build")
+
+	require.NoError(t, open.Commit())
+	require.NoError(t, <-built)
+	assert.Contains(t, indexNames(t, db), "idx_cost_actuals_cluster_deployment_namespace")
+}
+
+// ---- Starting on a database a newer release migrated ----
+
+func schemaVersion(t *testing.T, db *sql.DB) (version uint, dirty bool) {
+	t.Helper()
+	require.NoError(t, db.QueryRowContext(context.Background(),
+		"SELECT version, dirty FROM schema_migrations").Scan(&version, &dirty))
+	return version, dirty
+}
+
+func TestRunMigrations_EmptyDatabase_AppliesEverything(t *testing.T) {
+	db, _ := newDatabaseAt(t, 0)
+
+	require.NoError(t, runMigrations(context.Background(), db))
+
+	version, dirty := schemaVersion(t, db)
+	assert.Equal(t, mustLatestMigrationVersion(t), version)
+	assert.False(t, dirty)
+}
+
+func TestRunMigrations_AtLatest_IsANoOp(t *testing.T) {
+	db, _ := newDatabaseAt(t, 0)
+	require.NoError(t, runMigrations(context.Background(), db))
+
+	require.NoError(t, runMigrations(context.Background(), db))
+
+	version, _ := schemaVersion(t, db)
+	assert.Equal(t, mustLatestMigrationVersion(t), version)
+}
+
+func TestRunMigrations_TwoConnectionsAreEnoughToRunItRepeatedly(t *testing.T) {
+	db := openDatabase(t, createDatabase(t))
+	db.SetMaxOpenConns(2)
+
+	done := make(chan error, 1)
+	go func() {
+		for range 3 {
+			if err := runMigrations(context.Background(), db); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("runMigrations did not finish: it kept a pooled connection after returning")
+	}
+}
+
+func TestRunMigrations_AheadOfThisBinary_StartsAndLeavesSchemaAlone(t *testing.T) {
+	db, m := newDatabaseAt(t, 0)
+	require.NoError(t, runMigrations(context.Background(), db))
+	ahead := mustLatestMigrationVersion(t) + 1
+	require.NoError(t, m.Force(int(ahead)))
+
+	var logged strings.Builder
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	require.NoError(t, runMigrations(context.Background(), db))
+
+	version, dirty := schemaVersion(t, db)
+	assert.Equal(t, ahead, version, "a newer release's version must not be rewritten")
+	assert.False(t, dirty)
+	assert.Contains(t, logged.String(), "newer release")
+}
+
+func TestRunMigrations_DirtyAndAhead_StillFails(t *testing.T) {
+	db, m := newDatabaseAt(t, 0)
+	require.NoError(t, runMigrations(context.Background(), db))
+	require.NoError(t, m.Force(int(mustLatestMigrationVersion(t))+1))
+	exec(t, db, "UPDATE schema_migrations SET dirty = true")
+
+	err := runMigrations(context.Background(), db)
+
+	require.Error(t, err, "a half-applied migration must not be hidden")
+	assert.Contains(t, err.Error(), "dirty")
+}
+
+func TestRunMigrations_ReplicasStartingTogether_AllSucceed(t *testing.T) {
+	dsn := createDatabase(t)
+
+	const replicas = 8
+	dbs := make([]*sql.DB, replicas)
+	for i := range dbs {
+		dbs[i] = openDatabase(t, dsn)
+	}
+	errs := make(chan error, replicas)
+	for _, db := range dbs {
+		go func() { errs <- runMigrations(context.Background(), db) }()
+	}
+	for range replicas {
+		require.NoError(t, <-errs, "a replica must wait for another one's migration, not fail on its dirty flag")
+	}
+
+	version, dirty := schemaVersion(t, dbs[0])
+	assert.Equal(t, mustLatestMigrationVersion(t), version)
+	assert.False(t, dirty)
+}
+
+func TestRunMigrations_WaitsForAReplicaThatIsMigrating(t *testing.T) {
+	dsn := createDatabase(t)
+	other := openDatabase(t, dsn)
+	require.NoError(t, runMigrations(context.Background(), other))
+	// Another replica is in the middle of a migration: it holds the lock and the schema is dirty.
+	holder, err := other.Conn(context.Background())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = holder.Close() })
+	_, err = holder.ExecContext(context.Background(), "SELECT pg_advisory_lock($1, hashtext($2))", lockClass, migrationLockName)
+	require.NoError(t, err)
+	exec(t, other, "UPDATE schema_migrations SET dirty = true")
+
+	waiting := openDatabase(t, dsn)
+	started := make(chan error, 1)
+	go func() { started <- runMigrations(context.Background(), waiting) }()
+
+	select {
+	case err := <-started:
+		t.Fatalf("a replica must wait for the one migrating, but it returned: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	exec(t, other, "UPDATE schema_migrations SET dirty = false")
+	_, err = holder.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1, hashtext($2))", lockClass, migrationLockName)
+	require.NoError(t, err)
+
+	select {
+	case err := <-started:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the waiting replica never continued after the lock was released")
+	}
+}
+
+func mustLatestMigrationVersion(t *testing.T) uint {
+	t.Helper()
+	v, err := latestMigrationVersion()
+	require.NoError(t, err)
+	return v
+}
+
+func TestMigration013To011_Down_ReturnToTheVersion10Schema(t *testing.T) {
+	db, m := newDatabaseAt(t, 13)
+
+	require.NoError(t, m.Migrate(10))
+
+	version, dirty := schemaVersion(t, db)
+	assert.Equal(t, uint(10), version)
+	assert.False(t, dirty)
+	for _, c := range []struct{ table, column string }{{"cost_actuals", "cluster"}, {"cost_daily", "coverage_hours"}} {
+		var n int
+		require.NoError(t, db.QueryRowContext(context.Background(),
+			"SELECT count(*) FROM information_schema.columns WHERE table_name = $1 AND column_name = $2", c.table, c.column).Scan(&n))
+		assert.Zero(t, n, "%s.%s is dropped", c.table, c.column)
+	}
+	assert.NotContains(t, indexNames(t, db), "idx_cost_actuals_cluster_deployment_namespace")
 }

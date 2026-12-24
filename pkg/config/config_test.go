@@ -306,6 +306,24 @@ func TestValidate(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name: "a single database connection cannot migrate",
+			cfg: Config{
+				Database:      DatabaseConfig{Password: "secret", MaxOpen: 1},
+				WebhookSecret: testWebhookSecret,
+				OpenCost:      OpenCostConfig{BaseURL: "http://opencost:9003"},
+			},
+			wantErr: true,
+		},
+		{
+			name: "two database connections are enough",
+			cfg: Config{
+				Database:      DatabaseConfig{Password: "secret", MaxOpen: 2},
+				WebhookSecret: testWebhookSecret,
+				OpenCost:      OpenCostConfig{BaseURL: "http://opencost:9003"},
+			},
+			wantErr: false,
+		},
+		{
 			name: "opencost HTTPS URL accepted",
 			cfg: Config{
 				Database:      DatabaseConfig{Password: "secret"},

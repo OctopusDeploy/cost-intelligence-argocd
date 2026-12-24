@@ -9,6 +9,8 @@ import { useDataQuality } from '../hooks/useDataQuality';
 import { UseNamespaceDataResult, useNamespaceData } from '../hooks/useNamespaceData';
 import { useOrphanedPods } from '../hooks/useOrphanedPods';
 import { useWasteRanking } from '../hooks/useWasteRanking';
+import { useClusters } from '../hooks/useClusters';
+import api from '../utils/api';
 import { CostData, PodCost } from '../utils/api';
 
 vi.mock('../hooks/useNamespaceData', () => ({ useNamespaceData: vi.fn() }));
@@ -18,6 +20,11 @@ vi.mock('../hooks/useDataQuality', () => ({ useDataQuality: vi.fn() }));
 vi.mock('../hooks/useOrphanedPods', () => ({ useOrphanedPods: vi.fn() }));
 vi.mock('../hooks/useChargeback', () => ({ useChargeback: vi.fn() }));
 vi.mock('../hooks/useWasteRanking', () => ({ useWasteRanking: vi.fn() }));
+vi.mock('../hooks/useClusters', () => ({ useClusters: vi.fn() }));
+vi.mock('../utils/api', async importOriginal => {
+  const actual = await importOriginal<typeof import('../utils/api')>();
+  return { ...actual, default: { ...actual.default, setCluster: vi.fn(), setClusterFilter: vi.fn() } };
+});
 
 const DAY_MS = 86_400_000;
 const measuredAt = new Date(Date.now() - 2 * DAY_MS).toISOString();
@@ -84,6 +91,7 @@ function withNamespaceData(overrides: Partial<UseNamespaceDataResult> = {}) {
     apps: [record('redis'), record('test-app')],
     appsLoading: false,
     appsError: null,
+    appsUnavailable: false,
     reload: vi.fn(() => Promise.resolve()),
     ...overrides,
   });
@@ -112,6 +120,7 @@ describe('NamespaceDashboard', () => {
     vi.mocked(useOrphanedPods).mockReturnValue({ pods: [], loading: false });
     vi.mocked(useChargeback).mockReturnValue({ entries: [], totalCost: 0, loading: false, error: null });
     reloadWaste.mockClear();
+    vi.mocked(useClusters).mockReturnValue({ clusters: [], loaded: true });
     vi.mocked(useWasteRanking).mockReturnValue({
       ranking: {
         apps: [
@@ -139,7 +148,7 @@ describe('NamespaceDashboard', () => {
   it('summarises the cluster and explains a missing control plane fee', () => {
     render(<NamespaceDashboard />);
 
-    expect(stat('Cluster monthly cost')).toEqual({ value: '$2,883.60', detail: '2 namespaces · 3 apps' });
+    expect(stat('Cluster monthly cost')).toEqual({ value: '$2,883.60', detail: '2 namespaces · 3 apps · projected from the last 24 h' });
     expect(stat('Control plane fee')).toEqual({ value: 'Not available', detail: 'OpenCost did not return cluster assets' });
     expect(stat('Pricing').value).toBe('Estimated');
   });
@@ -308,6 +317,24 @@ describe('NamespaceDashboard', () => {
     expect(screen.getByRole('heading', { level: 3 }).textContent).toBe('prometheus');
   });
 
+  it('replaces a bare namespace in the link by the first cluster that has it', () => {
+    window.history.replaceState(null, '', '/cost-intelligence?costNs=monitoring');
+    setSelectedNs.mockClear();
+    withNamespaceData({
+      namespaces: [
+        { namespace: 'monitoring', cluster: 'prod', totalCost: 900, idleCost: 100, appCount: 1, measuredAt },
+        { namespace: 'monitoring', cluster: 'staging', totalCost: 400, idleCost: 50, appCount: 1, measuredAt },
+      ],
+      selectedNs: 'monitoring',
+    });
+
+    render(<NamespaceDashboard />);
+
+    // Left bare, the selection would read the namespaces of that name in both clusters as one.
+    expect(setSelectedNs).toHaveBeenCalledWith('prod/monitoring');
+    expect(new URLSearchParams(window.location.search).get('costNs')).toBe('prod/monitoring');
+  });
+
   it('puts the namespace being read into the URL', () => {
     render(<NamespaceDashboard />);
 
@@ -412,5 +439,203 @@ describe('NamespaceDashboard', () => {
     withNamespaceData({ namespaces: [] });
     rerender(<NamespaceDashboard />);
     expect(screen.getByText(/No cost data yet/)).toBeTruthy();
+  });
+
+  describe('with several clusters', () => {
+    const clusters = [{ id: 'eks-hub', local: true }, { id: 'eks-eu' }];
+
+    beforeEach(() => {
+      vi.mocked(useClusters).mockReturnValue({ clusters, loaded: true });
+      vi.mocked(api.setCluster).mockClear();
+      window.history.replaceState(null, '', '/cost-intelligence');
+    });
+
+    it('shows every cluster by default and offers each one', () => {
+      render(<NamespaceDashboard />);
+
+      const select = screen.getByLabelText('Cluster') as HTMLSelectElement;
+      expect(Array.from(select.options).map(o => o.textContent)).toEqual(['All clusters', 'eks-hub (this cluster)', 'eks-eu']);
+      expect(select.value).toBe('');
+      expect(stat('All clusters monthly cost').value).toBe('$2,883.60');
+      expect(api.setCluster).toHaveBeenLastCalledWith('');
+    });
+
+    it('filters the namespaces to the cluster picked, kept in the URL', () => {
+      render(<NamespaceDashboard />);
+
+      fireEvent.change(screen.getByLabelText('Cluster'), { target: { value: 'eks-eu' } });
+
+      expect(api.setCluster).toHaveBeenLastCalledWith('eks-eu');
+      expect(new URLSearchParams(window.location.search).get('costCluster')).toBe('eks-eu');
+      expect(stat('eks-eu monthly cost')).toBeTruthy();
+    });
+
+    it('lists only the namespaces the cluster picked runs applications in', () => {
+      withNamespaceData({
+        namespaces: [
+          { namespace: 'argocd', totalCost: 2018.1, idleCost: 899.19, appCount: 2, measuredAt, clusters: ['eks-hub'] },
+          { namespace: 'prometheus', totalCost: 865.5, idleCost: 416.16, appCount: 1, measuredAt, clusters: ['eks-eu'] },
+        ],
+      });
+      render(<NamespaceDashboard />);
+      expect(stat('All clusters monthly cost').value).toBe('$2,883.60');
+
+      fireEvent.change(screen.getByLabelText('Cluster'), { target: { value: 'eks-eu' } });
+
+      expect(stat('eks-eu monthly cost').value).toBe('$865.50');
+      expect(screen.queryByRole('button', { name: /argocd/ })).toBeNull();
+    });
+
+    it('has the ranking filtered to the cluster picked, this one included', () => {
+      render(<NamespaceDashboard />);
+      expect(api.setClusterFilter).toHaveBeenLastCalledWith('');
+
+      fireEvent.change(screen.getByLabelText('Cluster'), { target: { value: 'eks-hub' } });
+
+      expect(api.setClusterFilter).toHaveBeenLastCalledWith('eks-hub');
+      expect(api.setCluster).toHaveBeenLastCalledWith('');
+    });
+
+    it('reads this cluster when it is picked', () => {
+      window.history.replaceState(null, '', '/cost-intelligence?costCluster=eks-hub');
+
+      render(<NamespaceDashboard />);
+
+      expect((screen.getByLabelText('Cluster') as HTMLSelectElement).value).toBe('eks-hub');
+      expect(stat('eks-hub monthly cost')).toBeTruthy();
+      expect(api.setCluster).toHaveBeenLastCalledWith('');
+    });
+
+    it('opens the namespace of the cluster an idle ranked app runs on when two clusters share a namespace name', () => {
+      window.history.replaceState(null, '', '/cost-intelligence?costTab=idle');
+      setSelectedNs.mockClear();
+      withNamespaceData({
+        namespaces: [
+          { namespace: 'monitoring', cluster: 'eks-hub', totalCost: 900, idleCost: 100, appCount: 1, measuredAt },
+          { namespace: 'monitoring', cluster: 'eks-eu', totalCost: 400, idleCost: 50, appCount: 1, measuredAt },
+        ],
+        selectedNs: 'eks-hub/monitoring',
+      });
+      const efficiency = record('prometheus').efficiency!;
+      const app = { applicationNamespace: 'argocd', deploymentNamespace: 'monitoring', measuredAt, monthlyCost: 400, cpuCost: 200, idleCost: 50, efficiency };
+      vi.mocked(useWasteRanking).mockReturnValue({
+        ranking: {
+          apps: [
+            { ...app, applicationName: 'loki', cluster: 'eks-eu' },
+            { ...app, applicationName: 'tempo', cluster: 'eks-hub' },
+          ],
+          idleCost: 100,
+          namespaceOnly: 0,
+          noPods: 0,
+        },
+        loading: false,
+        error: null,
+        reload: reloadWaste,
+      });
+      render(<NamespaceDashboard />);
+
+      // loki runs on eks-eu, where monitoring costs less than on eks-hub.
+      const row = screen.getByText('loki').closest('li, [role="row"]') as HTMLElement;
+      fireEvent.click(within(row).getByRole('button', { name: 'Show namespace monitoring' }));
+
+      expect(setSelectedNs).toHaveBeenCalledWith('eks-eu/monitoring');
+      expect(new URLSearchParams(window.location.search).get('costNs')).toBe('eks-eu/monitoring');
+    });
+
+    it('lists on the Chargeback tab only the namespaces of the cluster it reads, each once, while all clusters are shown', () => {
+      window.history.replaceState(null, '', '/cost-intelligence?costTab=chargeback');
+      withNamespaceData({
+        namespaces: [
+          { namespace: 'monitoring', cluster: 'eks-hub', totalCost: 900, idleCost: 100, appCount: 1, measuredAt },
+          { namespace: 'monitoring', cluster: 'eks-eu', totalCost: 400, idleCost: 50, appCount: 1, measuredAt },
+          { namespace: 'argocd', cluster: 'eks-hub', totalCost: 300, idleCost: 30, appCount: 1, measuredAt },
+          { namespace: 'eu-only', cluster: 'eks-eu', totalCost: 200, idleCost: 20, appCount: 1, measuredAt },
+        ],
+        selectedNs: 'eks-hub/monitoring',
+      });
+
+      render(<NamespaceDashboard />);
+
+      // Chargeback reads eks-hub, the cluster the service runs on.
+      const select = screen.getByLabelText('Namespace') as HTMLSelectElement;
+      expect(Array.from(select.options).map(o => o.textContent)).toEqual(['All namespaces', 'monitoring', 'argocd']);
+    });
+
+    it('takes a cluster the service does not list as all of them', () => {
+      window.history.replaceState(null, '', '/cost-intelligence?costCluster=gone');
+
+      render(<NamespaceDashboard />);
+
+      expect((screen.getByLabelText('Cluster') as HTMLSelectElement).value).toBe('');
+    });
+  });
+
+  it('explains that a namespace\'s cluster is not listed right now, instead of showing a request error', () => {
+    withNamespaceData({
+      namespaces: [{ namespace: 'shop', cluster: 'eks-eu', totalCost: 5, idleCost: 1, appCount: 1, measuredAt }],
+      selectedNs: 'eks-eu/shop',
+      apps: [],
+      appsUnavailable: true,
+    });
+
+    render(<NamespaceDashboard />);
+
+    expect(screen.getByText(/Cluster eks-eu is not available right now/)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  describe('a costCluster that names no cluster', () => {
+    const clusters = [{ id: 'eks-hub', local: true }, { id: 'eks-eu' }];
+    const search = () => new URLSearchParams(window.location.search);
+
+    beforeEach(() => {
+      vi.mocked(useClusters).mockReturnValue({ clusters, loaded: true });
+    });
+
+    it('is removed from the URL once the cluster list has loaded, leaving other parameters alone', () => {
+      window.history.replaceState({ key: 'argo' }, '', '/cost-intelligence?costCluster=gone&costTab=idle&view=wide');
+      const pushState = vi.spyOn(window.history, 'pushState');
+
+      render(<NamespaceDashboard />);
+
+      expect(search().get('costCluster')).toBeNull();
+      expect(search().get('costTab')).toBe('idle');
+      expect(search().get('view')).toBe('wide');
+      expect(window.history.state).toEqual({ key: 'argo' });
+      expect(pushState, 'Back must not return to the link that was cleaned').not.toHaveBeenCalled();
+      pushState.mockRestore();
+    });
+
+    it.each(['namespaces', 'idle', 'chargeback'])('is removed whichever view is open (%s)', tab => {
+      window.history.replaceState(null, '', `/cost-intelligence?costTab=${tab}&costCluster=gone`);
+
+      render(<NamespaceDashboard />);
+
+      expect(search().get('costCluster')).toBeNull();
+      expect(search().get('costTab')).toBe(tab);
+    });
+
+    it('is kept while the cluster list has not loaded, or failed', () => {
+      vi.mocked(useClusters).mockReturnValue({ clusters: [], loaded: false });
+      window.history.replaceState(null, '', '/cost-intelligence?costCluster=eks-eu');
+
+      render(<NamespaceDashboard />);
+
+      expect(search().get('costCluster')).toBe('eks-eu');
+    });
+
+    it('is kept when it names a listed cluster', () => {
+      window.history.replaceState(null, '', '/cost-intelligence?costCluster=eks-eu');
+
+      render(<NamespaceDashboard />);
+
+      expect(search().get('costCluster')).toBe('eks-eu');
+    });
+  });
+
+  it('has no cluster picker when there is one cluster', () => {
+    render(<NamespaceDashboard />);
+
+    expect(screen.queryByLabelText('Cluster')).toBeNull();
   });
 });

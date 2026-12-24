@@ -12,7 +12,7 @@ import { StatStrip } from './StatStrip';
 import { useContainerWidth } from '../hooks/useContainerWidth';
 import { useDataQuality } from '../hooks/useDataQuality';
 import { cardStyle, Tokens, useTokens } from '../theme/tokens';
-import { CostData, CostTrend, DataQuality, Rightsizing } from '../utils/api';
+import { CostData, CostTrend, DataQuality, MonthCost, Rightsizing } from '../utils/api';
 import { readBudget } from '../utils/budget';
 import {
   changeDrivers,
@@ -22,6 +22,7 @@ import {
   NOT_TIED_TO_A_POD,
   asApplication,
   measuredAtInstall,
+  monthEstimateBasis,
   previousMeasurement,
   recommendCpuRequest,
   SharedNamespace,
@@ -44,6 +45,8 @@ interface CostActualProps {
   rightsizing?: Rightsizing | null;
   // budgetAnnotation is the value of the application's budget annotation, if it has one.
   budgetAnnotation?: string;
+  // month is the calendar month so far and projected, from the daily history.
+  month?: MonthCost | null;
 }
 
 export const CostActual: React.FC<CostActualProps> = ({
@@ -55,6 +58,7 @@ export const CostActual: React.FC<CostActualProps> = ({
   managedResources,
   rightsizing = null,
   budgetAnnotation,
+  month = null,
 }) => {
   const t = useTokens();
   const quality = useDataQuality();
@@ -151,6 +155,20 @@ export const CostActual: React.FC<CostActualProps> = ({
                   ? "This app's workloads"
                   : 'Kubernetes workloads',
           },
+          ...(month
+            ? [
+                {
+                  label: 'Month so far',
+                  value: formatMoney(month.toDate),
+                  detail: `Day ${month.daysElapsed} of ${month.daysInMonth}, today included`,
+                },
+                {
+                  label: 'Month-end estimate',
+                  value: formatMoney(month.projected),
+                  detail: monthEstimateBasis(month),
+                },
+              ]
+            : []),
           {
             label: 'Since last sync',
             value: change ? <ChangeValue change={change} t={t} /> : '—',

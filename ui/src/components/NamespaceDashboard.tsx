@@ -20,6 +20,9 @@ import { useContainerWidth } from '../hooks/useContainerWidth';
 import { useDataQuality } from '../hooks/useDataQuality';
 import { UseNamespaceDataResult, useNamespaceData } from '../hooks/useNamespaceData';
 import { UrlWrite, useUrlState } from '../hooks/useUrlState';
+import { useClusters } from '../hooks/useClusters';
+import api from '../utils/api';
+import { ClusterPicker } from './ClusterPicker';
 import { useWasteRanking } from '../hooks/useWasteRanking';
 import { Tokens, useTokens } from '../theme/tokens';
 import { ClusterOverhead, CostData, NamespaceSummary } from '../utils/api';
@@ -27,6 +30,7 @@ import { efficiencyLevel, hasRequests, recommendCpuRequest } from '../utils/cost
 import { formatMoney, formatPercent, pluralize, sumRounded } from '../utils/format';
 import { PAIRED_ROW_MIN, SIDE_LIST_MIN } from '../utils/layout';
 import { ArgoApplication, splitNamespaceByApp } from '../utils/namespaceApps';
+import { findNamespace, namespaceKey, namespacesOf } from '../utils/namespaceKey';
 
 type View = 'namespaces' | 'idle' | 'chargeback';
 
@@ -45,10 +49,69 @@ const PROVIDER_LABELS: Record<string, string> = { AWS: 'EKS', GCP: 'GKE', Azure:
 // NamespaceDashboard is the plugin's system-level page: cluster costs by namespace and application,
 // applications ranked by idle spend, and chargeback by Kubernetes label.
 export const NamespaceDashboard: React.FC = () => {
+  const { clusters, loaded } = useClusters();
+  const [urlCluster, setUrlCluster] = useUrlState<string>('costCluster', '');
+  // No cluster, or one the service does not list, is all of them. The live views (idle spend, chargeback,
+  // control plane, pricing) read one cluster at a time: all reads this one, the first listed.
+  const known = clusters.find(c => c.id === urlCluster);
+  // The address keeps no cluster the service does not list, so a stale link does not stay in it. Replaced,
+  // not pushed: Back must not return to the cleaned link. Only once the list has been read: before that, or
+  // after a failed read, a valid cluster is not yet known to be missing.
+  const unlisted = loaded && urlCluster !== '' && !known;
+  useEffect(() => {
+    if (unlisted) setUrlCluster('', 'replace');
+  }, [unlisted, setUrlCluster]);
+  const cluster = known && !known.local ? known.id : '';
+  const all = clusters.length > 1 && !known;
+  const live = all || !known ? clusters.find(c => c.local)?.id || '' : known.id;
+  // Set before the page below mounts and asks: its key makes a new cluster a fresh page.
+  api.setCluster(cluster);
+  api.setClusterFilter(known?.id ?? '');
+  const picker =
+    clusters.length > 1 ? <ClusterPicker clusters={clusters} value={known?.id ?? ''} onChange={setUrlCluster} /> : null;
+  return (
+    <ClusterDashboard
+      key={known?.id ?? ''}
+      picker={picker}
+      all={all}
+      clusterCount={clusters.length}
+      // The cluster the namespaces are filtered to, empty for all of them.
+      filter={known?.id ?? ''}
+      clusterName={live}
+    />
+  );
+};
+
+interface ClusterDashboardProps {
+  picker: React.ReactNode;
+  // all is true while every cluster is shown.
+  all: boolean;
+  clusterCount: number;
+  filter: string;
+  // clusterName is the cluster the live views read, in the cost backend's name; empty while there is nothing to choose.
+  clusterName: string;
+}
+
+const ClusterDashboard: React.FC<ClusterDashboardProps> = ({ picker, all, clusterCount, filter, clusterName }) => {
   // The open view and the selected namespace live in the URL, so this page can be linked to.
   const [view, setView] = useUrlState<View>('costTab', 'namespaces', VIEW_IDS);
   const [urlNamespace, setUrlNamespace] = useUrlState<string>('costNs', '');
-  const namespaceData = useNamespaceData(urlNamespace || null);
+  const loaded = useNamespaceData(urlNamespace || null);
+  // Each namespace names the cluster it was measured in; one stored before that was recorded names the clusters its applications run on.
+  const shown = useMemo(
+    // Without the clusters named (the service could not list the applications), nothing can be filtered.
+    () =>
+      filter && loaded.namespaces.some(ns => ns.clusters?.length)
+        ? loaded.namespaces.filter(ns => ns.clusters?.includes(filter))
+        : loaded.namespaces,
+    [loaded.namespaces, filter]
+  );
+  const effectiveNs = loaded.selectedNs && findNamespace(shown, loaded.selectedNs) ? loaded.selectedNs : (shown[0] ? namespaceKey(shown[0]) : null);
+  const { setSelectedNs: selectLoadedNs } = loaded;
+  useEffect(() => {
+    if (effectiveNs && effectiveNs !== loaded.selectedNs) selectLoadedNs(effectiveNs);
+  }, [effectiveNs, loaded.selectedNs, selectLoadedNs]);
+  const namespaceData = useMemo(() => ({ ...loaded, namespaces: shown, selectedNs: effectiveNs }), [loaded, shown, effectiveNs]);
   const waste = useWasteRanking(view === 'idle');
   const { reload: reloadNamespaces } = namespaceData;
   const { reload: reloadWaste } = waste;
@@ -66,7 +129,9 @@ export const NamespaceDashboard: React.FC = () => {
   );
 
   const { namespaces } = namespaceData;
-  const listedNamespaces = useMemo(() => new Set(namespaces.map(ns => ns.namespace)), [namespaces]);
+  // Chargeback reads one cluster, so while all are shown it lists the namespaces of that one.
+  const chargebackNamespaces = useMemo(() => (all && clusterName ? namespacesOf(namespaces, clusterName) : namespaces), [all, clusterName, namespaces]);
+  const listedNamespaces = useMemo(() => new Set(namespaces.map(namespaceKey)), [namespaces]);
 
   const latestMeasuredAt = namespaceData.namespaces.reduce<string | null>(
     (latest, ns) => (!latest || Date.parse(ns.measuredAt) > Date.parse(latest) ? ns.measuredAt : latest),
@@ -78,6 +143,7 @@ export const NamespaceDashboard: React.FC = () => {
       page
       status={
         <>
+          {picker}
           {latestMeasuredAt && <MeasuredLabel measuredAt={latestMeasuredAt} />}
           <ReloadButton onReload={reload} />
         </>
@@ -88,11 +154,19 @@ export const NamespaceDashboard: React.FC = () => {
       <div id={panelId(ID_PREFIX, view)} role="tabpanel" aria-labelledby={tabId(ID_PREFIX, view)} style={framePanelStyle}>
         {view === 'namespaces' && (
           <NamespacesView
+            all={all}
+            clusterCount={clusterCount}
+            clusterName={filter || clusterName}
             data={namespaceData}
             urlNamespace={urlNamespace}
             onSelectNamespace={setUrlNamespace}
             onShowIdleApps={() => setView('idle')}
           />
+        )}
+        {all && view === 'chargeback' && (
+          <Notice>
+            Chargeback is read from one cluster at a time: this is {clusterName}. Pick a cluster to see another.
+          </Notice>
         )}
         {view === 'idle' && (
           <IdleSpendView
@@ -102,20 +176,24 @@ export const NamespaceDashboard: React.FC = () => {
             onSelectNamespace={openNamespace}
           />
         )}
-        {view === 'chargeback' && <ChargebackView namespaces={namespaceData.namespaces} />}
+        {view === 'chargeback' && <ChargebackView namespaces={chargebackNamespaces} />}
       </div>
     </PluginFrame>
   );
 };
 
 interface NamespacesViewProps {
+  // all is true while every cluster is shown; the live figures (control plane, pricing) then have no single cluster.
+  all: boolean;
+  clusterCount: number;
+  clusterName: string;
   data: UseNamespaceDataResult;
   urlNamespace: string;
   onSelectNamespace: (namespace: string, mode?: UrlWrite) => void;
   onShowIdleApps: () => void;
 }
 
-const NamespacesView: React.FC<NamespacesViewProps> = ({ data, urlNamespace, onSelectNamespace, onShowIdleApps }) => {
+const NamespacesView: React.FC<NamespacesViewProps> = ({ all, clusterCount, clusterName, data, urlNamespace, onSelectNamespace, onShowIdleApps }) => {
   const t = useTokens();
   const argo = useArgoApplications();
   const quality = useDataQuality();
@@ -129,18 +207,23 @@ const NamespacesView: React.FC<NamespacesViewProps> = ({ data, urlNamespace, onS
   // between namespaces. When it names none, or names one that is gone by the time the link is
   // opened, the list falls back to the most expensive namespace and the address bar is corrected to
   // match — by replacing, so the correction is not a step to go Back through.
+  // A bare name in the URL (the link from an application) is replaced by the key of the namespace it
+  // names, so it can't bring back a selection that reads that name in every cluster.
   useEffect(() => {
     if (!selectedNs) return;
-    if (urlNamespace !== '' && namespaces.some(ns => ns.namespace === urlNamespace)) {
-      if (urlNamespace !== selectedNs) setSelectedNs(urlNamespace);
+    const named = urlNamespace !== '' ? findNamespace(namespaces, urlNamespace) : undefined;
+    if (named) {
+      const key = namespaceKey(named);
+      if (key !== selectedNs) setSelectedNs(key);
+      if (key !== urlNamespace) onSelectNamespace(key, 'replace');
       return;
     }
     onSelectNamespace(selectedNs, 'replace');
   }, [selectedNs, urlNamespace, namespaces, onSelectNamespace, setSelectedNs]);
 
-  const select = (namespace: string) => {
-    setSelectedNs(namespace);
-    onSelectNamespace(namespace);
+  const select = (key: string) => {
+    setSelectedNs(key);
+    onSelectNamespace(key);
   };
 
   if (namespacesLoading && namespaces.length === 0) return <Notice>Loading namespaces…</Notice>;
@@ -156,21 +239,25 @@ const NamespacesView: React.FC<NamespacesViewProps> = ({ data, urlNamespace, onS
 
   const clusterTotal = namespaces.reduce((sum, ns) => sum + ns.totalCost, 0);
   const appCount = namespaces.reduce((sum, ns) => sum + ns.appCount, 0);
-  const selected = namespaces.find(ns => ns.namespace === selectedNs) ?? null;
+  const selected = (selectedNs ? findNamespace(namespaces, selectedNs) : undefined) ?? null;
 
   return (
     <div ref={layoutRef}>
       <StatStrip
         stats={[
           {
-            label: 'Cluster monthly cost',
+            label: all ? 'All clusters monthly cost' : clusterName ? `${clusterName} monthly cost` : 'Cluster monthly cost',
             // The sum of the namespaces as listed, so the list adds up to it. Shares use the exact sum.
             value: formatMoney(sumRounded(namespaces.map(ns => ns.totalCost))),
-            detail: `${pluralize(namespaces.length, 'namespace')} · ${pluralize(appCount, 'app')}`,
+            detail: `${all ? `${pluralize(clusterCount, 'cluster')} · ` : ''}${pluralize(namespaces.length, 'namespace')} · ${pluralize(appCount, 'app')} · projected from the last 24 h`,
           },
           clusterIdleStat(namespaces, onShowIdleApps, t),
-          controlPlaneStat(overhead, overheadError, t),
-          { label: 'Pricing', value: <PricingValue quality={quality} t={t} />, detail: pricingDetail(quality) },
+          ...(all
+            ? []
+            : [
+                controlPlaneStat(overhead, overheadError, t),
+                { label: 'Pricing', value: <PricingValue quality={quality} t={t} />, detail: pricingDetail(quality) },
+              ]),
         ]}
       />
 
@@ -183,7 +270,7 @@ const NamespacesView: React.FC<NamespacesViewProps> = ({ data, urlNamespace, onS
           alignItems: 'start',
         }}
       >
-        <NamespaceList namespaces={namespaces} selected={selectedNs} onSelect={select} clusterTotal={clusterTotal} />
+        <NamespaceList namespaces={namespaces} selected={selectedNs} onSelect={select} clusterTotal={clusterTotal} showClusters={all} />
         {selected && (
           <NamespaceDetail
             namespace={selected}
@@ -191,6 +278,7 @@ const NamespacesView: React.FC<NamespacesViewProps> = ({ data, urlNamespace, onS
             records={data.apps}
             loading={data.appsLoading || argo.loading}
             error={data.appsError}
+            unavailable={data.appsUnavailable}
             argoApps={argo.applications}
             argoError={argo.error}
           />
@@ -299,6 +387,8 @@ interface NamespaceDetailProps {
   records: CostData[];
   loading: boolean;
   error: string | null;
+  // unavailable: the service does not list the namespace's cluster right now.
+  unavailable: boolean;
   argoApps: ArgoApplication[];
   argoError: string | null;
 }
@@ -309,6 +399,7 @@ const NamespaceDetail: React.FC<NamespaceDetailProps> = ({
   records,
   loading,
   error,
+  unavailable,
   argoApps,
   argoError,
 }) => {
@@ -331,9 +422,24 @@ const NamespaceDetail: React.FC<NamespaceDetailProps> = ({
 
   let applications: React.ReactNode;
   if (loading && records.length === 0) applications = <Notice>Loading applications…</Notice>;
-  else if (error) applications = <ErrorNotice message={error} />;
+  else if (unavailable) {
+    applications = (
+      <Notice>
+        {namespace.cluster ? `Cluster ${namespace.cluster} is` : 'The cluster of this namespace is'} not available right now. Its
+        applications show again once the service lists the cluster.
+      </Notice>
+    );
+  } else if (error) applications = <ErrorNotice message={error} />;
   else if (breakdown.apps.length === 0) applications = <Notice>No cost records for this namespace yet.</Notice>;
-  else applications = <NamespaceAppsTable apps={breakdown.apps} totalCost={breakdown.totalCost} />;
+  else {
+    applications = (
+      <NamespaceAppsTable
+        apps={breakdown.apps}
+        totalCost={breakdown.totalCost}
+        unattributed={namespace.totalCost - breakdown.totalCost}
+      />
+    );
+  }
 
   const paired = recommendation !== null && width >= PAIRED_ROW_MIN;
   const stats = (
@@ -400,7 +506,7 @@ const NamespaceDetail: React.FC<NamespaceDetailProps> = ({
 
       {applications}
 
-      <OrphanedPodsNotice namespace={namespace.namespace} />
+      <OrphanedPodsNotice namespace={namespace.namespace} cluster={namespace.cluster} />
     </div>
   );
 };

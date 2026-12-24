@@ -57,7 +57,7 @@ ui/src/
 ├── components/      # views and cards (CostPanel, CostActual, CostTrend, ResourcesTab,
 │                    #   NamespaceDashboard, ChargebackView, RightsizingCard, ...)
 ├── hooks/           # data fetching (useCostData, useNamespaceData, ...), useUrlState, useTheme
-├── utils/           # api.ts (client and types), format.ts, layout.ts, forecast, ranges, ...
+├── utils/           # api.ts (client and types), format.ts, layout.ts, monthEstimate, ranges, ...
 ├── theme/           # tokens.ts (colours) and globalStyles.ts (focus rings, hover)
 └── test/            # shared test setup and fixtures
 ```

@@ -74,6 +74,26 @@ func TestRankWaste_IdentifiesApplicationsByNamespaceAndName(t *testing.T) {
 	assert.Equal(t, "team-b", ranking.Apps[0].ApplicationNamespace)
 }
 
+func TestRankWaste_KeepsTheClusterEachApplicationWasMeasuredIn(t *testing.T) {
+	t.Parallel()
+
+	hub := measuredApp("team-a", "tempo", 10, 5)
+	hub.Cluster = "eks-hub"
+	eu := measuredApp("team-a", "loki", 40, 20)
+	eu.Cluster = "eks-eu"
+	unnamed := measuredApp("team-a", "old", 1, 1)
+
+	ranking := rankWaste([]models.CostActual{hub, eu, unnamed}, nil)
+
+	require.Len(t, ranking.Apps, 3)
+	clusters := map[string]string{}
+	for _, app := range ranking.Apps {
+		clusters[app.ApplicationName] = app.Cluster
+	}
+	assert.Equal(t, map[string]string{"tempo": "eks-hub", "loki": "eks-eu", "old": ""}, clusters,
+		"the UI opens the namespace of that cluster, and a record stored before clusters were recorded names none")
+}
+
 func TestRankWaste_CountsButNeverRanksNamespaceOnlyRecords(t *testing.T) {
 	t.Parallel()
 

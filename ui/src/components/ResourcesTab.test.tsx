@@ -141,7 +141,7 @@ describe('ResourcesTab', () => {
     );
 
     // Asked as the application, so a viewer of the application alone can see them.
-    expect(vi.mocked(useOrphanedPods)).toHaveBeenCalledWith('shop', 'shop-web', ctx);
+    expect(vi.mocked(useOrphanedPods)).toHaveBeenCalledWith('shop', 'shop-web', ctx, undefined);
     const toggle = screen.getByRole('button', {
       name: /1 orphaned pod in shop/,
     });

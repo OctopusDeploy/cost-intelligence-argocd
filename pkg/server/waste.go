@@ -105,6 +105,7 @@ func rankWaste(records []models.CostActual, local map[models.AppRef]bool) models
 			ApplicationNamespace: record.ApplicationNamespace,
 			ApplicationName:      record.ApplicationName,
 			DeploymentNamespace:  record.DeploymentNamespace,
+			Cluster:              record.Cluster,
 			MeasuredAt:           record.MeasuredAt,
 			MonthlyCost:          record.App.TotalMonthlyCost,
 			CPUCost:              record.App.OpenCostOutput.AllocationTotals.CPUCost,

@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# fetch-diff - write a PR / branch / working diff to files, minus noise.
+#
+#   fetch-diff --out DIR [PR_NUMBER | --branch BRANCH | --diff]
+#
+# Run from the repo root. Writes in DIR:
+#   review-source.diff        the diff without lockfiles, vendor/, ui/dist and go.sum
+#   review-files-source.txt   changed paths that are reviewed
+#   review-files-skipped.txt  changed paths left out of the diff (lockfiles, vendor, dist)
+#   review-pr.json            PR number, title, body, author, head sha, base (only when a PR number is given)
+#   review-plan.txt           key=value hints: tests, changelog, migration, mock-sync
+# Exits non-zero when the fetch fails or the diff looks truncated.
+set -euo pipefail
+
+OUT=""; MODE="diff"; ARG=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out) [ $# -ge 2 ] || { echo "fetch-diff: --out needs a directory" >&2; exit 2; }; OUT="$2"; shift 2 ;;
+    --branch) MODE="branch"; ARG="${2:-}"; [ -n "$ARG" ] || { echo "fetch-diff: --branch needs a name" >&2; exit 2; }; shift 2 ;;
+    --diff) MODE="diff"; shift ;;
+    *) MODE="pr"; ARG="$1"; shift ;;
+  esac
+done
+[ -n "$OUT" ] || { echo "fetch-diff: --out DIR is required" >&2; exit 2; }
+mkdir -p "$OUT"
+if [ "$MODE" != "pr" ]; then
+  git rev-parse --verify -q origin/main >/dev/null ||
+    { echo "fetch-diff: no origin/main ref; run 'git fetch origin main' first" >&2; exit 2; }
+fi
+
+RAW="$OUT/review-raw.diff"
+# a user's color.ui=always or core.quotepath would change the headers the parser reads
+gd() {
+  local sub=$1; shift
+  git -c color.ui=never -c core.quotepath=off "$sub" --no-color --no-ext-diff --no-textconv \
+    --src-prefix=a/ --dst-prefix=b/ "$@"
+}
+case "$MODE" in
+  pr)
+    gh pr diff --color=never "$ARG" > "$RAW"
+    gh pr view "$ARG" --json number,title,body,author,headRefOid,baseRefName,state,files > "$OUT/review-pr.json"
+    ;;
+  branch) gd diff "origin/main...$ARG" > "$RAW" ;;
+  diff)   gd diff "$(git merge-base origin/main HEAD)" > "$RAW"   # commits and working tree: one chunk per file
+          # new files not yet added: include them as additions, without touching the index
+          while IFS= read -r -d '' f; do
+            # --no-index exits 1 when the files differ, which is the normal case here
+            rc=0; gd diff --no-index -- /dev/null "$f" >> "$RAW" || rc=$?
+            [ "$rc" -le 1 ] || { echo "fetch-diff: cannot read untracked file: $f" >&2; exit 1; }
+            echo "fetch-diff: included untracked file: $f" >&2
+          done < <(git ls-files -z -o --exclude-standard) ;;
+esac
+[ -s "$RAW" ] || { echo "fetch-diff: empty diff" >&2; exit 1; }
+# GitHub marks a diff it cut short with a line that starts with this text; a diff line
+# never does (it starts with +, - or a space), so reviewing this file does not trip it
+if grep -q '^diff too large' "$RAW" 2>/dev/null; then
+  echo "fetch-diff: diff truncated by GitHub; review per file with 'gh pr diff' + git" >&2
+  exit 3
+fi
+
+python3 - "$RAW" "$OUT" <<'EOF'
+import re, sys
+raw, out = sys.argv[1], sys.argv[2]
+def unquote(tok):
+    """Git writes a name with a tab, quote, backslash or (without core.quotepath=off) a
+    non-ASCII byte as a C-quoted string with octal escapes."""
+    if not (len(tok) >= 2 and tok[0] == '"' and tok[-1] == '"'):
+        return tok
+    esc = {'n': 10, 't': 9, 'r': 13, 'a': 7, 'b': 8, 'f': 12, 'v': 11, '"': 34, '\\': 92}
+    body, out, i = tok[1:-1], bytearray(), 0
+    while i < len(body):
+        c = body[i]
+        if c != '\\':
+            out += c.encode(); i += 1
+        elif body[i + 1] in '0123':
+            out.append(int(body[i + 1:i + 4], 8)); i += 4
+        else:
+            out.append(esc.get(body[i + 1], ord(body[i + 1]))); i += 2
+    return out.decode('utf-8', 'surrogateescape')
+
+def diff_path(chunk):
+    """The new path of one file's diff. Never split the header on spaces: a name such as
+    'pkg b/vendor/x.go' would be read as a vendor file and hidden from the review."""
+    head = chunk.split('\n', 1)[0]
+    for rx, pre in ((r'(?m)^\+\+\+ (.+?)\t?$', 'b/'), (r'(?m)^--- (.+?)\t?$', 'a/'), (r'(?m)^rename to (.+)$', '')):
+        m = re.search(rx, chunk)
+        if m and m.group(1) != '/dev/null':
+            name = unquote(m.group(1))
+            if name.startswith(pre):
+                return name[len(pre):]
+    rest = head[len('diff --git '):]          # same name on both sides: a/P b/P
+    n = (len(rest) - 5) // 2
+    if (len(rest) - 5) % 2 == 0 and rest == 'a/' + rest[2:2 + n] + ' b/' + rest[2:2 + n]:
+        return rest[2:2 + n]
+    m = re.match(r'^("a/(?:[^"\\]|\\.)*") ("b/(?:[^"\\]|\\.)*")$', rest)   # both names quoted
+    if m:
+        return unquote(m.group(2))[2:]
+    sys.exit('fetch-diff: cannot read the file name from: ' + head)
+
+skip = re.compile(r'^(vendor/|ui/dist/|go\.sum$|ui/package-lock\.json$)|(^|/)package-lock\.json$')
+files, skipped, keep, cur_keep = [], [], [], True
+for chunk in re.split(r'(?m)^(?=diff --git )', open(raw, encoding='utf-8', errors='surrogateescape', newline='').read()):
+    if not chunk.startswith('diff --git '):
+        continue
+    path = diff_path(chunk)
+    if skip.search(path):
+        skipped.append(path)
+    else:
+        files.append(path)
+        keep.append(chunk)
+open(f'{out}/review-source.diff', 'w', encoding='utf-8', errors='surrogateescape', newline='').write(''.join(keep))
+open(f'{out}/review-files-source.txt', 'w').write('\n'.join(files) + '\n')
+open(f'{out}/review-files-skipped.txt', 'w').write('\n'.join(skipped) + '\n')
+
+def any_(rx): return any(re.search(rx, f) for f in files)
+go_src = [f for f in files if f.endswith('.go') and not f.endswith('_test.go')]
+tests  = [f for f in files if f.endswith('_test.go') or re.search(r'\.test\.tsx?$', f) or f.startswith('test/')]
+plan = {
+  'tests': 'ok' if tests else ('MISSING' if go_src or any_(r'^ui/src/.*\.tsx?$') else 'n/a'),
+  'changelog': 'ok' if 'CHANGELOG.md' in files else 'not-touched',
+  'migration': 'yes' if any_(r'^pkg/storage/migrations/') else 'no',
+  'mock-sync': 'CHECK' if (any_(r'^mock-opencost-server\.js$') != any_(r'^deploy/mock-opencost\.yaml$')) else 'ok',
+  'helm-vs-deploy': 'CHECK' if (any_(r'^helm/templates/') != any_(r'^deploy/')) else 'ok',
+  'vendor-touched': 'yes' if any(s.startswith('vendor/') for s in skipped) else 'no',
+}
+open(f'{out}/review-plan.txt', 'w').write(''.join(f'{k}={v}\n' for k, v in plan.items()))
+EOF
+
+echo "ok: $(wc -l < "$OUT/review-files-source.txt" | tr -d ' ') files, $(wc -l < "$OUT/review-source.diff" | tr -d ' ') diff lines"
+cat "$OUT/review-plan.txt"

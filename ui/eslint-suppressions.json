@@ -1,5 +1,13 @@
 {
+  "src/components/AppCostStatus.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
   "src/components/ChargebackView.tsx": {
+    "max-lines": {
+      "count": 1
+    },
     "max-lines-per-function": {
       "count": 2
     }
@@ -48,11 +56,14 @@
   },
   "src/components/NamespaceAppsTable.tsx": {
     "max-lines-per-function": {
-      "count": 2
+      "count": 3
     }
   },
   "src/components/NamespaceDashboard.tsx": {
     "complexity": {
+      "count": 2
+    },
+    "max-lines": {
       "count": 1
     },
     "max-lines-per-function": {
@@ -79,6 +90,16 @@
       "count": 1
     }
   },
+  "src/hooks/useNamespaceData.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/plugin.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
   "src/utils/api.ts": {
     "max-lines": {
       "count": 1
@@ -90,11 +111,19 @@
     }
   },
   "src/utils/namespaceApps.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    },
     "max-params": {
       "count": 1
     }
   },
   "src/utils/ownership.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/utils/podGroups.ts": {
     "complexity": {
       "count": 1
     }

@@ -79,6 +79,17 @@ describe('ChargebackView controls', () => {
     expect((screen.getByLabelText('Namespace') as HTMLSelectElement).value).toBe('argocd');
   });
 
+  it('keeps a namespace a link names selectable when the list does not have it', () => {
+    window.history.replaceState(null, '', '/cost-intelligence?costTab=chargeback&costScope=eu-only');
+
+    render(<ChargebackView namespaces={namespaces} />);
+
+    const select = screen.getByLabelText('Namespace') as HTMLSelectElement;
+    expect(select.value).toBe('eu-only');
+    expect(Array.from(select.options).map(o => o.value)).toContain('eu-only');
+    expect(lastQuery()).toEqual({ labelKey: 'team', namespace: 'eu-only' });
+  });
+
   it('puts the grouping in the URL without stacking up Back steps', () => {
     render(<ChargebackView namespaces={namespaces} />);
     const before = window.history.length;
@@ -234,6 +245,21 @@ describe('ChargebackView results', () => {
     const amount = (text: string | null) => Number((text ?? '').replace(/[$,]/g, ''));
     expect(ml.slice(0, 5).reduce((sum, text) => sum + amount(text), 0)).toBe(amount(ml[5]));
     expect(within(rows[2]).getAllByRole('cell')[4].textContent).toBe('$0.00');
+  });
+
+  it('adds Shared and External columns only when a value carries them', () => {
+    render(<ChargebackView namespaces={namespaces} />);
+    expect(screen.queryByRole('columnheader', { name: 'Shared' })).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: 'External' })).toBeNull();
+  });
+
+  it('shows Shared and External costs beside the others', () => {
+    withEntries([{ ...entry('ml', 1000, 0.5), sharedCost: 40, externalCost: 25 }]);
+    render(<ChargebackView namespaces={namespaces} />);
+    expect(screen.getByRole('columnheader', { name: 'Shared' })).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: 'External' })).toBeTruthy();
+    const cells = within(screen.getAllByRole('row')[1]).getAllByRole('cell').map(cell => cell.textContent);
+    expect(cells.slice(4, 7)).toEqual(['$40.00', '$25.00', '$1,000.00']);
   });
 
   it('rounds the cells so they add up to the total beside them, and the rows to the attributed cost', () => {

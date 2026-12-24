@@ -11,6 +11,8 @@ import {
   recommendCpuRequest,
   scopeToApp,
   sharedNamespace,
+  monthBasis,
+  monthEstimateBasis,
 } from './costInsights';
 
 const measurement = (measuredAt: string, totalMonthlyCost: number) =>
@@ -371,5 +373,35 @@ describe('recommendCpuRequest', () => {
     expect(recommendCpuRequest(efficiency, 1, 24)).toBeNull();
     expect(recommendCpuRequest(undefined, 325.5, 24)).toBeNull();
     expect(recommendCpuRequest({ ...efficiency, cpuCoresRequested: 0 }, 325.5, 24)).toBeNull();
+  });
+});
+
+describe('monthBasis', () => {
+  it('names the usual 7 days without a label', () => {
+    expect(monthBasis({ runRateDays: 7 })).toEqual({ sentence: 'projected at the average daily cost of the last 7 days', label: null });
+  });
+
+  it('names the fewer days of a young application', () => {
+    expect(monthBasis({ runRateDays: 3 })).toEqual({ sentence: 'projected at the average daily cost of the last 3 complete days', label: '3-day rate' });
+    expect(monthBasis({ runRateDays: 1 }).sentence).toBe('projected at the average daily cost of the last complete day');
+  });
+
+  it('calls a figure from the first hours of data an early one', () => {
+    expect(monthBasis({ runRateDays: 0, estimated: true })).toEqual({
+      sentence: 'projected from the first hours of data, an early figure',
+      label: 'early figure',
+    });
+  });
+});
+
+describe('monthEstimateBasis', () => {
+  it('names the days the run rate averages', () => {
+    expect(monthEstimateBasis({ runRateDays: 7 })).toBe("From the last 7 days' average");
+    expect(monthEstimateBasis({ runRateDays: 1 })).toBe('From the last complete day');
+    expect(monthEstimateBasis({ runRateDays: 0, estimated: true })).toBe('From the first hours of data');
+  });
+
+  it('never names zero days when no complete day backs the figure', () => {
+    expect(monthEstimateBasis({ runRateDays: 0 })).not.toContain('0 days');
   });
 });

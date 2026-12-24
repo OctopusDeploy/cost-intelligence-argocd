@@ -98,16 +98,38 @@ const lockClass = 0x636f7374 // "cost"
 // contends for, and returns the function that releases it. The lock lives in a database session of its
 // own, so it is released when the process dies too.
 func (p *PostgresCostStorage) Lock(ctx context.Context, name string) (func(), error) {
-	conn, err := p.db.Conn(ctx)
+	return acquireLock(ctx, p.db, name)
+}
+
+func acquireLock(ctx context.Context, db *sql.DB, name string) (func(), error) {
+	conn, err := db.Conn(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open a session for lock %q: %w", name, err)
 	}
-	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1, hashtext($2))`, lockClass, name); err != nil {
-		closeSession(conn)
-		return nil, fmt.Errorf("failed to take lock %q: %w", name, err)
+	// The wait is a poll of pg_try_advisory_lock, not one blocking pg_advisory_lock. A blocked call is a
+	// statement that stays open, and CREATE INDEX CONCURRENTLY waits for every open statement of the other
+	// sessions: the replica holding this lock while it builds an index would wait for the replicas queued
+	// behind it, which wait for the lock, and none would ever finish.
+	for {
+		var held bool
+		if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1, hashtext($2))`, lockClass, name).Scan(&held); err != nil {
+			closeSession(conn)
+			return nil, fmt.Errorf("failed to take lock %q: %w", name, err)
+		}
+		if held {
+			return func() { closeSession(conn) }, nil
+		}
+		select {
+		case <-ctx.Done():
+			closeSession(conn)
+			return nil, fmt.Errorf("failed to take lock %q: %w", name, ctx.Err())
+		case <-time.After(lockPollInterval):
+		}
 	}
-	return func() { closeSession(conn) }, nil
 }
+
+// lockPollInterval is how often a replica waiting for a lock tries it again.
+const lockPollInterval = 100 * time.Millisecond
 
 // closeSession closes the connection rather than returning it to the pool: ending the session releases
 // every lock it holds, including one a cancelled wait may have taken anyway.
@@ -116,8 +138,8 @@ func closeSession(conn *sql.Conn) {
 	_ = conn.Close()
 }
 
-func (p *PostgresCostStorage) InitializeSchema(_ context.Context) error {
-	if err := runMigrations(p.db); err != nil {
+func (p *PostgresCostStorage) InitializeSchema(ctx context.Context) error {
+	if err := runMigrations(ctx, p.db); err != nil {
 		return fmt.Errorf("failed to run database migrations: %w", err)
 	}
 	return nil
@@ -736,7 +758,7 @@ func (p *PostgresCostStorage) ListLatestActuals(ctx context.Context) ([]models.C
 	// A row without an application namespace cannot be reached by any request (see migration 005).
 	query := `
 	SELECT DISTINCT ON (application_namespace, application_name)
-	    application_namespace, application_name, deployment_namespace, measured_at, app_json
+	    application_namespace, application_name, deployment_namespace, cluster, measured_at, app_json
 	FROM cost_actuals
 	WHERE application_namespace <> ''
 	ORDER BY application_namespace, application_name, measured_at DESC
@@ -753,7 +775,7 @@ func (p *PostgresCostStorage) ListLatestActuals(ctx context.Context) ([]models.C
 		var actual models.CostActual
 		var appJSON sql.NullString
 		if err := rows.Scan(&actual.ApplicationNamespace, &actual.ApplicationName, &actual.DeploymentNamespace,
-			&actual.MeasuredAt, &appJSON); err != nil {
+			&actual.Cluster, &actual.MeasuredAt, &appJSON); err != nil {
 			return nil, fmt.Errorf("failed to scan latest actual row: %w", err)
 		}
 		if err := decodeAppMeasurement(appJSON, &actual); err != nil {

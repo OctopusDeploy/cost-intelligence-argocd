@@ -62,7 +62,7 @@ help:
 	@echo "  make lint-actions    - actionlint for .github/workflows"
 	@echo "  make lint-manifests  - kubeconform for deploy/ and the rendered chart"
 	@echo "  make lint-dockerfile - hadolint for the Dockerfiles"
-	@echo "  make lint-shell      - shellcheck for scripts/"
+	@echo "  make lint-shell      - shellcheck for scripts/ and the review skill's tool"
 	@echo "  make lint-mock       - check deploy/mock-opencost.yaml matches mock-opencost-server.js"
 	@echo "  make lint-notifications - check the copies in deploy/ and docs/ of what the hook writes to Argo CD (needs helm, jq)"
 	@echo "  make sync-mock       - regenerate deploy/mock-opencost.yaml from mock-opencost-server.js"
@@ -334,7 +334,7 @@ lint-dockerfile:
 
 lint-shell:
 	@echo "Linting the shell scripts..."
-	$(DOCKER_RUN) $(SHELLCHECK_IMAGE) scripts/*.sh
+	$(DOCKER_RUN) $(SHELLCHECK_IMAGE) scripts/*.sh .claude/skills/review-change/tools/fetch-diff
 
 lint-mock:
 	@echo "Checking the embedded mock OpenCost..."
