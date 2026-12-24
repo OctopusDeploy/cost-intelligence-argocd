@@ -122,7 +122,7 @@ spec:
 
           kubectl patch secret "$SECRET" -n "$ARGOCD_NAMESPACE" --type merge \
             -p "{\"data\":{\"$KEY\":\"$WANT\"}}"
-          echo "Copied the webhook token into $SECRET ($KEY). Argo CD Notifications reads it on its next settings reload; restart argocd-notifications-controller if webhooks still get a 401."
+          echo "Copied the webhook token into $SECRET ($KEY)."
         securityContext:
           # runAsNonRoot needs a user the kubelet can see: the image sets none, so it would run as root and be refused.
           runAsUser: 1000
