@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/OctopusDeploy/cost-intelligence-argocd/pkg/exporter"
@@ -64,6 +65,15 @@ type Recorder struct {
 	pruneRemote bool
 	// observe, when set, is told when each run finishes and with what error.
 	observe func(at time.Time, err error)
+	// reconcileDays is how many of the last days each application re-records once a day, for the
+	// corrections the source makes up to 72 hours late. 0 for none.
+	reconcileDays int
+	// catchUp is how many days the first reconciliation of an application after a start covers, so
+	// days stored before they were reconciled are corrected once. 0 for the same as reconcileDays.
+	catchUp    int
+	caught     map[models.AppRef]bool
+	mu         sync.Mutex
+	reconciled map[models.AppRef]string
 	// wake asks Run for a run before the next tick.
 	wake chan struct{}
 }
@@ -99,6 +109,23 @@ func (r *Recorder) WithApplications(applications exporter.ApplicationLister) *Re
 // Kubecost does: no query reaches back further or spans more, and what is already stored is kept.
 func (r *Recorder) WithRetention(days int) *Recorder {
 	r.retentionDays = days
+	return r
+}
+
+// WithReconcile has each application fetch its last days again once a day, and store those that cost
+// something over what is stored. Kubecost reconciles a day's cost with the cloud bill up to 72 hours
+// after it, so a day recorded when it ended is later corrected; days is how many to cover (4 spans
+// 72 hours from any time of the day). A day the source answers with no cost is left as stored.
+func (r *Recorder) WithReconcile(days int) *Recorder {
+	r.reconcileDays = days
+	return r
+}
+
+// WithCatchUp makes the first reconciliation of each application after a start cover days days
+// instead of the usual few: days recorded before the corrections arrived (or before reconciling
+// existed) are then replaced once, as far back as the source still has them.
+func (r *Recorder) WithCatchUp(days int) *Recorder {
+	r.catchUp = days
 	return r
 }
 
@@ -168,12 +195,13 @@ func (r *Recorder) RecordOnce(ctx context.Context) error {
 	earliest := utcDay(now).AddDate(0, 0, -r.keepDays)
 
 	var errs []error
-	remote, clusters, err := r.remoteApplications(ctx)
+	remote, clusters, neighbours, err := r.remoteApplications(ctx)
 	if err != nil {
 		// History keeps being recorded without the list, as before Applications were listed; only
 		// the deletes wait for a run that can list.
 		errs = append(errs, err)
 	}
+	listed := err == nil
 	records, err := r.store.ListLatestActuals(ctx)
 	if err != nil {
 		return errors.Join(append(errs, err)...)
@@ -204,7 +232,8 @@ func (r *Recorder) RecordOnce(ctx context.Context) error {
 		if _, isRemote := remote[app]; isRemote {
 			continue
 		}
-		if err := r.recordApp(opencost.WithCluster(ctx, clusters[app]), &records[i], r.reach(now, earliest), last); err != nil {
+		appCtx := opencost.WithNeighbours(opencost.WithCluster(ctx, clusters[app]), r.neighbours(neighbours[app], listed))
+		if err := r.recordApp(appCtx, &records[i], r.reach(now, earliest), last); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", app, err))
 		}
 	}
@@ -217,24 +246,37 @@ func (r *Recorder) RecordOnce(ctx context.Context) error {
 // remoteApplications returns the Applications whose cluster the cost backend doesn't measure, or none
 // without a lister, and the cluster of the backend each of the others is measured in. An Application
 // missing from the list, one deleted since its last record, is in neither.
-func (r *Recorder) remoteApplications(ctx context.Context) (remote map[models.AppRef]exporter.Destination, clusters map[models.AppRef]string, err error) {
+func (r *Recorder) remoteApplications(ctx context.Context) (remote map[models.AppRef]exporter.Destination, clusters map[models.AppRef]string, neighbours map[models.AppRef]opencost.Neighbours, err error) {
 	remote = map[models.AppRef]exporter.Destination{}
 	clusters = map[models.AppRef]string{}
+	neighbours = map[models.AppRef]opencost.Neighbours{}
 	if r.applications == nil {
-		return remote, clusters, nil
+		return remote, clusters, neighbours, nil
 	}
 	apps, err := r.applications.List(ctx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to list applications: %w", err)
+		return nil, nil, nil, fmt.Errorf("failed to list applications: %w", err)
 	}
 	for _, app := range apps {
 		if id, ok := r.scope.ClusterFor(app.Destination); ok {
 			clusters[app.Ref] = id
+			only, found := exporter.SoleApplication(apps, r.scope, id, app.Destination.Namespace)
+			neighbours[app.Ref] = opencost.Neighbours{
+				Sole:  found && only == app.Ref,
+				Peers: exporter.PeerWorkloads(apps, r.scope, id, app.Destination.Namespace, app.Ref),
+			}
 		} else {
 			remote[app.Ref] = app.Destination
 		}
 	}
-	return remote, clusters, nil
+	return remote, clusters, neighbours, nil
+}
+
+// neighbours is n as the daily series of an application is owned by: with the Application list unread
+// (listed is false) the others are unknown, and an owner label claims no pod.
+func (r *Recorder) neighbours(n opencost.Neighbours, listed bool) opencost.Neighbours {
+	n.Unknown = !listed
+	return n
 }
 
 // forget deletes the cost records and history of an application that deploys to another cluster.
@@ -291,6 +333,59 @@ func (r *Recorder) recordApp(ctx context.Context, record *models.CostActual, ear
 			return err
 		}
 	}
+	return r.reconcile(ctx, target, scope, earliest, last)
+}
+
+// reconcile fetches the last reconcileDays days again, once per UTC day for each application, and
+// stores those with a cost: the upsert replaces what was recorded before the source's corrections.
+// A failure is retried on the next run.
+func (r *Recorder) reconcile(ctx context.Context, target Target, scope string, earliest, last time.Time) error {
+	if r.reconcileDays <= 0 {
+		return nil
+	}
+	today := formatDay(last)
+	r.mu.Lock()
+	done := r.reconciled[target.App] == today
+	r.mu.Unlock()
+	if done {
+		return nil
+	}
+	window := r.reconcileDays
+	r.mu.Lock()
+	first := !r.caught[target.App]
+	r.mu.Unlock()
+	if first && r.catchUp > window {
+		window = r.catchUp
+	}
+	start := maxDay(last.AddDate(0, 0, -(window-1)), earliest)
+	if start.After(last) {
+		return nil
+	}
+	days, err := r.fetch(ctx, target, start, last)
+	if err != nil {
+		return err
+	}
+	var costed []models.DailyCost
+	for _, day := range days {
+		if day.TotalCost != 0 {
+			costed = append(costed, day)
+		}
+	}
+	if len(costed) > 0 {
+		if err := r.store.SaveDailyCosts(ctx, target.App, target.Namespace, scope, costed); err != nil {
+			return err
+		}
+	}
+	r.mu.Lock()
+	if r.reconciled == nil {
+		r.reconciled = map[models.AppRef]string{}
+	}
+	r.reconciled[target.App] = today
+	if r.caught == nil {
+		r.caught = map[models.AppRef]bool{}
+	}
+	r.caught[target.App] = true
+	r.mu.Unlock()
 	return nil
 }
 

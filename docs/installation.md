@@ -36,9 +36,10 @@ The hook does not change Kubernetes RBAC for Argo CD. The webhook is sent only f
 
 | You need | Notes |
 |---|---|
-| A Kubernetes cluster | Any cluster Argo CD supports. OpenCost measures only the cluster it runs in, so Cost Intelligence measures only the applications Argo CD deploys to this cluster. If Argo CD also manages other clusters, applications deployed there are not measured, and their tab says so; see [Limits and requirements](limits-and-requirements.md#only-this-cluster-is-measured). |
+| A Kubernetes cluster | Any cluster Argo CD supports. OpenCost measures only the cluster it runs in, so Cost Intelligence measures only the applications Argo CD deploys to this cluster. If Argo CD also manages other clusters, applications deployed there are not measured, and their tab says so, unless you use [Kubecost](#use-kubecost-instead-of-opencost); see [Limits and requirements](limits-and-requirements.md#only-this-cluster-is-measured). |
 | Argo CD 3.4, 3.5 or 3.6 | The plugin uses the proxy extension feature, which the hook turns on. `argocd-notifications-controller` must be running in `argoCd.namespace`. |
 | OpenCost 1.121.1 or later | The backend and exporter call it on port 9003. The default URL is `http://opencost.opencost:9003`. If you do not have it yet, see [Install OpenCost first](#install-opencost-first). OpenCost's Prometheus must also scrape OpenCost, or applications can show $0 next to their namespace's cost. |
+| Kubecost 3.1 with its aggregator, instead of OpenCost | For installations that already run Kubecost, or that need several clusters in one view. See [Use Kubecost instead of OpenCost](#use-kubecost-instead-of-opencost). |
 | Helm 3.8 or later | The chart is published as an OCI artifact. |
 | Cluster-admin | The chart creates ClusterRoles, and the hook patches resources in the Argo CD namespace. |
 | A default StorageClass | The bundled PostgreSQL claims a 20 GiB PVC. Without a default class, set `postgres.persistence.storageClassName`. |
@@ -48,11 +49,11 @@ Supported and tested versions are in [Limits and requirements](limits-and-requir
 
 ### Network
 
-The backend and exporter must reach OpenCost on port 9003. The exporter and the hook also need the Kubernetes API.
+The backend and exporter must reach OpenCost on port 9003, or Kubecost on the port of the service you chose (9004 for the aggregator). The exporter and the hook also need the Kubernetes API.
 
 The chart's NetworkPolicies only limit incoming traffic. The backend accepts `argocd-server` and `argocd-notifications-controller`, the UI pod accepts `argocd-server`, PostgreSQL accepts the backend and exporter, and Prometheus can reach the metrics port (9102). Outgoing traffic is not restricted by the chart, but it may be restricted in your cluster:
 
-- If the OpenCost namespace limits incoming traffic, let pods from `cost-intelligence` reach port 9003.
+- If the OpenCost namespace limits incoming traffic, let pods from `cost-intelligence` reach port 9003 (or the Kubecost port).
 - If the Argo CD namespace limits outgoing traffic, let `argocd-server` reach `cost-intelligence` on ports 8080 and 3000, and `argocd-notifications-controller` reach it on 8080.
 
 [Operations](operations.md#networkpolicy) explains how the policies work and what to do if your CNI blocks kubelet probes.
@@ -114,11 +115,48 @@ kubectl apply -f https://raw.githubusercontent.com/OctopusDeploy/cost-intelligen
 
 It runs as `opencost` in the `opencost` namespace, so the default OpenCost URL works. Remove it with `kubectl delete -f` on the same file, and install a real OpenCost before you rely on the numbers.
 
+### Use Kubecost instead of OpenCost
+
+The service can read [Kubecost](https://www.kubecost.com) 3.1 instead of OpenCost, which is how it measures Argo CD applications on several clusters: one Kubecost aggregator answers for every cluster it knows. Skip this section if you use OpenCost. Features Kubecost has no equivalent for show as unavailable. Each setting is described in [Backend](configuration.md#backend).
+
+Three values are needed. In a values file:
+
+```yaml
+openCost:
+  provider: kubecost
+  # The aggregator service itself has no suffix. Through the cost-analyzer service, end the URL in /model.
+  baseURL: http://kubecost-aggregator.kubecost:9004
+  # This cluster's name in Kubecost. An aggregator answers for every cluster, so every query is limited to one.
+  kubecostClusterID: eks-prod-eu
+```
+
+Then add what applies to your Kubecost:
+
+- **A protected aggregator.** Put the API key in a Secret and name it with `openCost.apiKey.existingSecret` (the key is `api-key` and the header `Authorization`, unless you set `openCost.apiKey.key` and `openCost.apiKey.header`).
+- **Applications on other clusters.** Argo CD clusters are matched to Kubecost's by name: a cluster registered in Argo CD under the name Kubecost uses for it, ignoring case, is measured with no further setting. For one with another name, list it in `openCost.kubecostClusters` with its Kubecost name as `id`, and its API server URL as `server`, its Argo CD name as `name`, or both:
+
+  ```yaml
+  openCost:
+    kubecostClusters:
+      - id: eks-prod-eu
+        server: https://ABCDEF.gr7.eu-west-1.eks.amazonaws.com
+        name: prod-eu
+  ```
+
+  An application on a cluster that matches neither is not measured, and its tab lists the cluster names Kubecost knows.
+- **The EKS-optimized Kubecost.** It keeps 15 days. Set `openCost.eksOptimized=true`, so that the daily history is read in windows it accepts. What is already stored is kept.
+- **The Pricing card.** It reads Kubecost's cloud billing integration. The aggregator does not serve it, so set `openCost.cloudCostURL` to Kubecost's cloud-cost service, for example `http://kubecost-cloud-cost.kubecost:9005`. The card then shows "Real" when an integration such as the AWS CUR is active and valid.
+- **Shared and external cost, optional.** `openCost.shareTenancyCosts` and `openCost.shareNamespaces` (for example `[kube-system]`) spread costs no application owns over the applications of the same cluster. `openCost.externalCosts` counts the external cost Kubecost attributes to a workload, such as a cloud service matched from your bill, which can overlap the [cloud service estimates](#optional-cloud-service-costs). All are off by default, and what they add is shown apart from the application's own usage.
+
+With Kubecost the daily history also fetches the last `costIntelligence.reconcileDays` days again once a day (4 by default), because Kubecost corrects a day with the cloud bill up to 72 hours later ([How costs are measured](how-costs-are-measured.md)).
+
 ### Choose your settings
 
 **PostgreSQL password.** The chart stores it in a Secret called `postgres-credentials`. Do not commit it. To manage that Secret yourself, see [PostgreSQL credentials](configuration.md#postgresql-credentials).
 
-**OpenCost URL**, if it is not `http://opencost.opencost:9003`: `--set openCost.baseURL=http://<service>.<namespace>.svc.cluster.local:9003`.
+**OpenCost URL**, if it is not `http://opencost.opencost:9003`: `--set openCost.baseURL=http://<service>.<namespace>.svc.cluster.local:9003`. For Kubecost, see [Use Kubecost instead of OpenCost](#use-kubecost-instead-of-opencost).
+
+**How often an application is measured again.** Besides each sync, the backend measures an application again when its latest measurement is a day old (`costIntelligence.refreshInterval`, `24h`; at least `1h`, or `0` to turn it off).
 
 **Argo CD namespace**, if it is not `argocd`: `--set argoCd.namespace=<namespace>`.
 
@@ -232,7 +270,7 @@ curl -s http://localhost:18080/health      # {"status":"ok"}
 
 Then open any Application in Argo CD. It has a **Cost Intelligence** tab. When the backend starts, it measures every application that has no cost yet, so most tabs show a cost within a few minutes. It is marked "Measured at install", or just "Measured" if Argo CD Notifications reported the application's last sync first. If OpenCost has no data yet for an application's namespace, or does not answer, the backend tries again for about a quarter of an hour; after that the tab stays empty until the application's next successful sync.
 
-Each sync measures the application again: Argo CD Notifications calls the webhook, the backend waits 5 seconds, asks OpenCost and stores the result, and the tab shows it within the UI's 30-second refresh. A new application can take up to about a quarter of an hour: its first sync creates its namespace, which OpenCost has no data for yet, so the backend measures it again after 1, 2, 4 and 8 minutes.
+Each sync measures the application again: Argo CD Notifications calls the webhook, the backend waits 5 seconds, asks OpenCost and stores the result, and the tab shows it within the UI's 30-second refresh. Without a sync, an hourly check measures again an application whose latest measurement is older than `costIntelligence.refreshInterval`, and the tab marks that measurement "Refreshed". A new application can take up to about a quarter of an hour: its first sync creates its namespace, which OpenCost has no data for yet, so the backend measures it again after 1, 2, 4 and 8 minutes.
 
 ## Optional: rightsizing
 

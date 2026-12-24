@@ -13,7 +13,7 @@ import { useTrendRange } from '../hooks/useTrendRange';
 import { useUrlState } from '../hooks/useUrlState';
 import { useTokens } from '../theme/tokens';
 import { AppContext, CostData, DailyCost } from '../utils/api';
-import { ownHistory, sharedNamespace } from '../utils/costInsights';
+import { measuredByRefresh, ownHistory, sharedNamespace } from '../utils/costInsights';
 import { utcDay } from '../utils/monthEstimate';
 import { formatDay, formatHours, isPartialMeasurement } from '../utils/format';
 import { ManagedResource } from '../utils/ownership';
@@ -142,7 +142,8 @@ const Freshness: React.FC<FreshnessProps> = ({ tab, data, dailyCosts }) => {
       measuredAt={data.measuredAt}
       measuredHours={measuredHours}
       atInstall={data.measuredOn === 'install'}
-      title={`Measured with OpenCost ${data.measuredOn === 'install' ? 'at install, before the application synced' : 'after the latest sync'}, ${new Date(data.measuredAt).toLocaleString()}.${partial}`}
+      refreshed={measuredByRefresh(data)}
+      title={`Measured with OpenCost ${data.measuredOn === 'install' ? 'at install, before the application synced' : data.measuredOn === 'daily' ? 'by the daily refresh' : 'after the latest sync'}, ${new Date(data.measuredAt).toLocaleString()}.${partial}`}
     />
   );
 };

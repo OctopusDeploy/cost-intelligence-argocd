@@ -8,6 +8,7 @@ What Cost Intelligence for Argo CD runs on and what it does not do, to check bef
 |---|---|---|
 | Argo CD | 3.4, 3.5 and 3.6 | 3.6.0-rc4 |
 | OpenCost | 1.121.1+ (the label picker on Chargeback needs 1.120.3+) | 1.121.3 |
+| Kubecost (optional) | 3.1 with its aggregator, instead of OpenCost | 3.1 |
 | Kubernetes | Any version Argo CD supports (Argo CD tests 3.4 on 1.32 to 1.35, 3.5 on 1.33 to 1.36, and 3.6 on 1.34 to 1.37) | 1.31 (k3s) |
 | Helm | 3.8+ | 4.2.0 |
 | PostgreSQL | The bundled `postgres:15-alpine`, or an external instance | 15 |
@@ -25,6 +26,8 @@ What the cluster needs besides these (permissions, a StorageClass, metrics-serve
 
 OpenCost measures only the cluster it runs in, so only the applications Argo CD deploys to that cluster are measured. An application deployed to another cluster has no costs, and its tab says it deploys to another cluster. Measuring it needs OpenCost and Cost Intelligence in that cluster.
 
+With Kubecost, an aggregator answers for every cluster it knows. An application deployed to a cluster Argo CD registers under the name Kubecost uses, or one listed in `openCost.kubecostClusters`, is measured too. One that matches neither is still not measured, and its tab lists the cluster names Kubecost knows ([Configuration](configuration.md#backend)).
+
 The cluster is matched by name: an application that targets this cluster by its API server URL, or by a renamed in-cluster entry, is treated as being on another cluster.
 
 Cost already stored for such an application, from before it moved or from an earlier version, stays unless you turn on [`costIntelligence.pruneRemoteCost`](configuration.md#backend), which deletes it and cannot be undone.
@@ -35,7 +38,7 @@ Each measurement covers the 24 hours before it, so a sync shows in full a day la
 
 ### An application is measured when it syncs
 
-Cost is measured after each successful sync, not on a schedule. When OpenCost has no data yet, the service tries again for 15 minutes. A sync whose webhook is lost, or that OpenCost fails to answer, is not measured: the application keeps its previous measurement until it syncs again. One that has never been measured is measured when the service starts, unless [`costIntelligence.backfillConcurrency`](configuration.md#backend) is `0`.
+Cost is measured after each successful sync, and again once an application's latest measurement is older than [`costIntelligence.refreshInterval`](configuration.md#backend) (a day by default, checked hourly), so a lost webhook is made up within about a day. When OpenCost has no data yet, the service tries again for 15 minutes. A sync whose webhook is lost, or that OpenCost fails to answer, is not measured: the application keeps its previous measurement until it syncs again or the refresh measures it. One that has never been measured is measured when the service starts, unless [`costIntelligence.backfillConcurrency`](configuration.md#backend) is `0`.
 
 Daily history and the Prometheus metrics, when they are on, read OpenCost on their own schedule, so cost over time keeps being recorded.
 

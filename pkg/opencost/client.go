@@ -10,10 +10,13 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/OctopusDeploy/cost-intelligence-argocd/pkg/models"
@@ -23,6 +26,10 @@ type Client struct {
 	baseURL string
 	client  *http.Client
 	logger  *log.Logger
+
+	// windowDays is the most days one daily query to Kubecost may span, learned from its refusal of a
+	// longer window (see GetDailyTimeSeries); 0 until it has refused one.
+	windowDays atomic.Int32
 
 	// kubecost adapts requests to Kubecost's allocation and assets APIs; see WithKubecost.
 	kubecost bool
@@ -481,6 +488,30 @@ func WithCluster(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, clusterKey{}, id)
 }
 
+type neighboursKey struct{}
+
+// Neighbours says how the other applications deploying to a namespace bear on what an application
+// there owns, as its current cost knows it: Sole when it is the only one (it then counts what no
+// application lists, pods without a controller carrying an unowned pod label and unmounted volumes, as
+// its own), Peers the pod-owning resources of the others, which an owner label must not take pods from,
+// and Unknown when the others could not be listed (an owner label then claims nothing).
+type Neighbours struct {
+	Sole    bool
+	Peers   models.ManagedResources
+	Unknown bool
+}
+
+// WithNeighbours tells the queries made with the returned context who else deploys to the namespace of
+// the application they measure, so that its daily series is owned by the rules of its current cost.
+func WithNeighbours(ctx context.Context, n Neighbours) context.Context {
+	return context.WithValue(ctx, neighboursKey{}, n)
+}
+
+func neighboursOf(ctx context.Context) Neighbours {
+	n, _ := ctx.Value(neighboursKey{}).(Neighbours)
+	return n
+}
+
 // ClusterOf is the cluster a query made with ctx reads: the one WithCluster named, else the client's
 // own. It is empty for a backend that measures only its own cluster.
 func (c *Client) ClusterOf(ctx context.Context) string {
@@ -646,6 +677,9 @@ func last24h() (start, end time.Time) {
 func windowParam(start, end time.Time) string {
 	return start.UTC().Format(time.RFC3339) + "," + end.UTC().Format(time.RFC3339)
 }
+
+// idleAllocation is the entry the cluster's idle cost is listed under.
+const idleAllocation = "__idle__"
 
 // isVirtualAllocation reports whether key names one of OpenCost's virtual entries, such as
 // __idle__ or __unallocated__, rather than a real namespace, pod or label value.
@@ -1756,9 +1790,92 @@ func dayWindow(from, to, now time.Time) string {
 func (c *Client) GetDailyTimeSeries(
 	ctx context.Context, namespace string, from, to time.Time, resources models.ManagedResources,
 ) ([]models.DailyCost, error) {
+	if !c.kubecost {
+		return c.dailyTimeSeries(ctx, namespace, from, to, resources)
+	}
+	// Kubecost without its Enterprise license (the EKS-optimized build) refuses a window longer than
+	// 360h. A range is asked for in pieces of the most days Kubecost accepted so far; the first refusal
+	// names its maximum, which is remembered, so a licensed Kubecost keeps getting the long windows.
+	var days []models.DailyCost
+	for start := from; !start.After(to); {
+		span := int(c.windowDays.Load())
+		if span <= 0 {
+			span = kubecostWindowDays
+		}
+		if resources != nil && span > kubecostPodWindowDays {
+			// A window per pod holds every pod of the namespace for each day, with its labels: a
+			// namespace running thousands of job pods a day (CI runners, Airflow tasks) makes one
+			// day large, so few days are held in memory at once.
+			span = kubecostPodWindowDays
+		}
+		end := start.AddDate(0, 0, span-1)
+		if end.After(to) {
+			end = to
+		}
+		piece, err := c.dailyTimeSeries(ctx, namespace, start, end, resources)
+		if err != nil {
+			if limit := windowLimitDays(err); limit > 0 && limit < span {
+				c.windowDays.Store(int32(limit))
+				c.logf("Kubecost accepts daily queries of at most %d days; asking in pieces of that size", limit)
+				continue
+			}
+			return nil, err
+		}
+		days = append(days, piece...)
+		start = end.AddDate(0, 0, 1)
+	}
+	return days, nil
+}
+
+// kubecostWindowDays is the most days of one daily query to Kubecost until it names its limit: as many
+// as the Trends tab's default view.
+const kubecostWindowDays = 30
+
+// kubecostPodWindowDays is the most days of one per-pod daily query: the response is decoded whole.
+const kubecostPodWindowDays = 3
+
+// dailySlots bounds the daily queries in flight, whichever of the history recorder and the routes
+// asks: each response is decoded whole, so a few at once is what a memory limit can hold.
+var dailySlots = make(chan struct{}, 2)
+
+var windowLimit = regexp.MustCompile(`maximum of (\d+)h`)
+
+// windowLimitDays reads the most days a refused window may span from Kubecost's error ("...is greater
+// than maximum of 360h0m0s"), leaving a day for the current one, which is partly measured. Zero when
+// err is no such refusal.
+func windowLimitDays(err error) int {
+	if err == nil || !strings.Contains(err.Error(), "status 402") {
+		return 0
+	}
+	m := windowLimit.FindStringSubmatch(err.Error())
+	if m == nil {
+		return 0
+	}
+	hours, convErr := strconv.Atoi(m[1])
+	if convErr != nil || hours < 48 {
+		return 0
+	}
+	return hours/24 - 1
+}
+
+func (c *Client) dailyTimeSeries(
+	ctx context.Context, namespace string, from, to time.Time, resources models.ManagedResources,
+) ([]models.DailyCost, error) {
+	select {
+	case dailySlots <- struct{}{}:
+		defer func() { <-dailySlots }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+
 	aggregate := "namespace"
 	if resources != nil {
 		aggregate = "controller"
+		if c.kubecost {
+			// Kubecost reports a pod without a controller (an operator's, say) under no controller
+			// at all, and the controller of the others without its kind, so pods are matched one by one.
+			aggregate = "pod"
+		}
 	}
 
 	params := url.Values{}
@@ -1797,7 +1914,10 @@ func (c *Client) GetDailyTimeSeries(
 	c.countShared(&result)
 	c.shareNamespacesInCluster(ctx, &result, namespace, params.Get("window"), true)
 
-	if resources != nil {
+	switch {
+	case resources != nil && aggregate == "pod":
+		result = ownedDailyPods(result, namespace, resources.PodOwners(), neighboursOf(ctx))
+	case resources != nil:
 		result = ownedControllers(result, namespace, resources)
 	}
 	return parseDailyTimeSeries(result, time.Now()), nil
@@ -1817,11 +1937,43 @@ func ownedControllers(resp AllocationResponse, namespace string, resources model
 			if ns == "" {
 				ns = namespace
 			}
-			if resources.OwnsPod(ns, alloc.Properties.ControllerKind, alloc.Properties.Controller, "") {
+			// Kubecost reports the controller's name but not its kind.
+			owns := false
+			if alloc.Properties.ControllerKind == "" {
+				owns = resources.OwnsController(ns, alloc.Properties.Controller, alloc.Properties.Labels)
+			} else {
+				owns = resources.OwnsPodLabeled(ns, alloc.Properties.ControllerKind, alloc.Properties.Controller, "", alloc.Properties.Labels)
+			}
+			if owns {
 				kept[key] = alloc
 			}
 		}
 		owned.Data = append(owned.Data, kept)
+	}
+	return owned
+}
+
+// ownedDailyPods keeps the pod allocations of a daily series the resources own, by the rules of the
+// application's current cost (ownedAllocations), so that the two agree. Kubecost reports a controller
+// without its kind, so a pod is also matched by its controller's name. The namespace's only
+// application (n.Sole) also owns the volumes no pod mounts.
+func ownedDailyPods(resp AllocationResponse, namespace string, resources models.ManagedResources, n Neighbours) AllocationResponse {
+	owned := ownedAllocations(resp, namespace, resources, n.Peers, n.Unknown, n.Sole)
+	for i, allocations := range resp.Data {
+		for key, alloc := range allocations {
+			if _, ok := owned.Data[i][key]; ok || isVirtualAllocation(key) {
+				continue
+			}
+			ns := alloc.Properties.Namespace
+			if ns == "" {
+				ns = namespace
+			}
+			byName := alloc.Properties.ControllerKind == "" && alloc.Properties.Controller != "" &&
+				resources.OwnsController(ns, alloc.Properties.Controller, alloc.Properties.Labels)
+			if byName || n.Sole && isUnmountedEntry(alloc, namespace) {
+				owned.Data[i][key] = alloc
+			}
+		}
 	}
 	return owned
 }
@@ -1858,7 +2010,12 @@ func parseDailyTimeSeries(resp AllocationResponse, now time.Time) []models.Daily
 		var date string
 		var first, firstAlwaysOn, last time.Time
 		var totalCPU, totalMem, totalNetwork, totalStorage, totalCost float64
-		for _, alloc := range allocations {
+		for key, alloc := range allocations {
+			// Kubecost answers with an __idle__ entry whatever includeIdle says: the cluster's idle cost
+			// is not the namespace's. __unallocated__ is real cost, of pods without a controller.
+			if key == idleAllocation {
+				continue
+			}
 			if date == "" && !alloc.Start.IsZero() {
 				date = alloc.Start.UTC().Format("2006-01-02")
 			}

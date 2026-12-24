@@ -3,9 +3,12 @@ package opencost
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1565,4 +1568,82 @@ func TestAllocationData_ScalesVolumeCostsWithTheirAdjustment(t *testing.T) {
 	assert.InDelta(t, 4.5, got.PVs["cluster=c:name=pv-a"].Cost, 1e-9)
 	assert.InDelta(t, 3.0, got.PVs["cluster=c:name=pv-b"].Cost, 1e-9)
 	assert.InDelta(t, got.PVCost, got.PVs["cluster=c:name=pv-a"].Cost+got.PVs["cluster=c:name=pv-b"].Cost, 1e-9)
+}
+
+func TestOwnedControllers_KubecostReportsNoControllerKind(t *testing.T) {
+	t.Parallel()
+
+	resp := AllocationResponse{Data: []map[string]AllocationData{{
+		"__idle__":                {Properties: AllocationProperties{Controller: "__idle__"}},
+		"argo-rollouts":           {Properties: AllocationProperties{Controller: "argo-rollouts"}, CPUCost: 1},
+		"argo-rollouts-dashboard": {Properties: AllocationProperties{Controller: "argo-rollouts-dashboard"}, CPUCost: 2},
+	}}}
+	resources := models.ManagedResources{{Kind: "Deployment", Name: "argo-rollouts", Namespace: "argo-rollouts"}}
+
+	owned := ownedControllers(resp, "argo-rollouts", resources)
+
+	require.Len(t, owned.Data, 1)
+	assert.Equal(t, []string{"argo-rollouts"}, slices.Collect(maps.Keys(owned.Data[0])), "only the application's controller, not the idle entry or its neighbour")
+}
+
+func TestOwnedControllers_KeepsMatchingByKindWhenTheBackendReportsIt(t *testing.T) {
+	t.Parallel()
+
+	resp := AllocationResponse{Data: []map[string]AllocationData{{
+		"web": {Properties: AllocationProperties{Controller: "web", ControllerKind: "statefulset"}},
+	}}}
+	resources := models.ManagedResources{{Kind: "Deployment", Name: "web", Namespace: "shop"}}
+
+	owned := ownedControllers(resp, "shop", resources)
+
+	assert.Empty(t, owned.Data[0], "a StatefulSet named like the Deployment is not its")
+}
+
+func TestOwnedDailyPods_FollowTheRulesOfTheCurrentCost(t *testing.T) {
+	resources := models.ManagedResources{
+		{Kind: "StatefulSet", Namespace: "kc", Name: "keycloak-x-pf-keycloakx"},
+		{Kind: "Cluster", Namespace: "kc", Name: "keycloak-database"},
+	}
+	day := map[string]AllocationData{
+		"keycloak-x-pf-keycloakx-0": {Properties: AllocationProperties{Namespace: "kc", Pod: "keycloak-x-pf-keycloakx-0", Controller: "keycloak-x-pf-keycloakx"}, CPUCost: 1},
+		"keycloak-database-1":       {Properties: AllocationProperties{Namespace: "kc", Pod: "keycloak-database-1", Labels: map[string]string{"cnpg.io/cluster": "keycloak-database"}}, CPUCost: 2},
+		"other-0":                   {Properties: AllocationProperties{Namespace: "kc", Pod: "other-0"}, CPUCost: 4},
+		"kc-unmounted-pvcs":         {Properties: AllocationProperties{Namespace: "kc", Pod: "kc-unmounted-pvcs"}, PVCost: 3},
+		"__idle__":                  {CPUCost: 8},
+	}
+	resp := AllocationResponse{Data: []map[string]AllocationData{day}}
+
+	keys := func(sole bool) []string {
+		return slices.Sorted(maps.Keys(ownedDailyPods(resp, "kc", resources.PodOwners(), Neighbours{Sole: sole}).Data[0]))
+	}
+	if got, want := keys(false), []string{"keycloak-database-1", "keycloak-x-pf-keycloakx-0"}; !slices.Equal(got, want) {
+		t.Fatalf("with several applications kept %v, want %v", got, want)
+	}
+	if got := keys(true); !slices.Contains(got, "kc-unmounted-pvcs") || slices.Contains(got, "__idle__") {
+		t.Fatalf("the only application must own the unmounted volumes and never the idle entry, kept %v", got)
+	}
+}
+
+func TestWindowLimitDays_ReadsKubecostsRefusal(t *testing.T) {
+	refusal := stderrors.New("opencost returned status 402: Enterprise feature: requested window of 2026-10-26T00:00:00Z,2026-11-24T10:54:00Z is greater than maximum of 360h0m0s")
+	if got := windowLimitDays(refusal); got != 14 {
+		t.Fatalf("limit = %d days, want 14", got)
+	}
+	if got := windowLimitDays(stderrors.New("opencost returned status 500: boom")); got != 0 {
+		t.Fatalf("limit = %d days for another error, want 0", got)
+	}
+}
+
+func TestParseDailyTimeSeries_LeavesOutTheClustersIdleEntry(t *testing.T) {
+	start := time.Date(2026, 11, 23, 0, 0, 0, 0, time.UTC)
+	resp := AllocationResponse{Data: []map[string]AllocationData{{
+		"__idle__":             {Start: start, End: start.Add(24 * time.Hour), CPUCost: 17.6},
+		"team-data-df1-prdata": {Start: start, End: start.Add(24 * time.Hour), CPUCost: 12},
+	}}}
+
+	days := parseDailyTimeSeries(resp, start.AddDate(0, 0, 2))
+
+	if len(days) != 1 || days[0].CPUCost != 12 || days[0].TotalCost != 12 {
+		t.Fatalf("days = %+v, want the namespace's 12 without idle", days)
+	}
 }

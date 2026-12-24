@@ -737,6 +737,8 @@ func (s *CostAPIServer) handleGetDailyCosts(w http.ResponseWriter, r *http.Reque
 	}
 
 	ctx, _, measurable := s.placement(r.Context(), app)
+	sole, peers, known := s.neighbours(r.Context(), app, namespace)
+	ctx = opencost.WithNeighbours(ctx, opencost.Neighbours{Sole: sole, Peers: peers, Unknown: !known})
 	target := history.Target{App: app, Namespace: namespace, Resources: resources}
 	dailyCosts, err := history.Daily(ctx, s.costStorage, s.liveSource(measurable), target, from, to)
 	if err != nil {
@@ -773,6 +775,8 @@ func (s *CostAPIServer) handleGetMonth(w http.ResponseWriter, r *http.Request, a
 
 	now := time.Now()
 	ctx, _, measurable := s.placement(r.Context(), app)
+	sole, peers, known := s.neighbours(r.Context(), app, namespace)
+	ctx = opencost.WithNeighbours(ctx, opencost.Neighbours{Sole: sole, Peers: peers, Unknown: !known})
 	target := history.Target{App: app, Namespace: namespace, Resources: resources}
 	dailyCosts, err := history.Daily(ctx, s.costStorage, s.liveSource(measurable), target, history.MonthFrom(now), now)
 	if err != nil {

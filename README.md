@@ -5,7 +5,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/OctopusDeploy/cost-intelligence-argocd?include_prereleases)](https://github.com/OctopusDeploy/cost-intelligence-argocd/releases)
 
-Cost Intelligence for Argo CD shows what each Argo CD application actually costs, in a **Cost Intelligence** tab inside the Argo CD UI. After every successful sync it asks [OpenCost](https://www.opencost.io) what the application's pods cost and keeps the result, so application owners see their cost where they already work. You need Argo CD and OpenCost running in the same cluster, and only the applications Argo CD deploys to that cluster are measured. If Argo CD also manages other clusters, the tab of an application deployed there says it is not measured ([Limits and requirements](docs/limits-and-requirements.md#only-this-cluster-is-measured)).
+Cost Intelligence for Argo CD shows what each Argo CD application actually costs, in a **Cost Intelligence** tab inside the Argo CD UI. After every successful sync, and again every day, it asks [OpenCost](https://www.opencost.io) what the application's pods cost and keeps the result, so application owners see their cost where they already work. You need Argo CD and OpenCost running in the same cluster, and only the applications Argo CD deploys to that cluster are measured. If Argo CD also manages other clusters, the tab of an application deployed there says it is not measured, unless you use Kubecost (see below). The service can read [Kubecost](https://www.kubecost.com) 3.1 with its aggregator instead of OpenCost. One aggregator then answers for every cluster it knows, so the applications Argo CD deploys to those clusters are measured too ([Limits and requirements](docs/limits-and-requirements.md#only-this-cluster-is-measured), [Configuration](docs/configuration.md#backend)).
 
 ![Actual costs: monthly cost, change since the last sync, rightsizing advice, cost breakdown and resource efficiency](docs/images/actual-costs.webp)
 
@@ -15,7 +15,7 @@ To see the plugin before you install it, `scripts/demo.sh up` creates a local k3
 
 ## Quick start
 
-Requires Argo CD 3.4, 3.5 or 3.6 on a Kubernetes version it supports, OpenCost 1.121.1+ and Helm 3.8+ ([Limits and requirements](docs/limits-and-requirements.md)). If you do not have OpenCost yet, start with [Install OpenCost first](docs/installation.md#install-opencost-first).
+Requires Argo CD 3.4, 3.5 or 3.6 on a Kubernetes version it supports, OpenCost 1.121.1+ (or Kubecost 3.1 with its aggregator) and Helm 3.8+ ([Limits and requirements](docs/limits-and-requirements.md)). If you do not have OpenCost yet, start with [Install OpenCost first](docs/installation.md#install-opencost-first). To use Kubecost, set `openCost.provider=kubecost` and the other `openCost.*` values in [Configuration](docs/configuration.md#backend).
 
 <!-- The release workflow fails a release tag that does not match the --version below. -->
 ```bash
@@ -39,8 +39,11 @@ Next: the [installation guide](docs/installation.md) for the OpenCost URL, clust
 ## What you get
 
 - **Actual cost per application:** the monthly cost split into CPU, memory, network and storage, counting only the controllers Argo CD manages for that application, plus efficiency (requested against used) and idle spend.
-- **Trends:** a daily cost history of up to a year, a month-end estimate and anomaly notices. The history is kept in PostgreSQL, so it outlives OpenCost's Prometheus retention.
+- **Costs without a sync:** each application is measured again once its latest measurement is a day old, so a cost does not go stale between syncs ([Configuration](docs/configuration.md#backend)).
+- **Trends:** a daily cost history of up to a year, a month-end estimate and anomaly notices. The history is kept in PostgreSQL, so it outlives OpenCost's Prometheus retention. With Kubecost, which corrects a day's cost with the cloud bill up to 72 hours later, the last days are fetched again once a day ([Configuration](docs/configuration.md#backend)).
 - **Namespaces, idle spend, chargeback and cluster overhead:** a system-level page with the cost per namespace, the applications ranked by idle spend, the cost per Kubernetes label, and the control-plane fee, for the people you choose ([Choose your settings](docs/installation.md#choose-your-settings)).
+- **Several clusters, with Kubecost:** the system page opens on all clusters and has a cluster picker, a namespace is its cluster and its name, and each application's tab follows the cluster it deploys to. Argo CD clusters are matched to Kubecost's by name, or through a map ([Configuration](docs/configuration.md#backend)).
+- **Shared and external cost, with Kubecost, optional:** tenancy costs and the cost of namespaces such as `kube-system` can be spread over the applications, and the external cost Kubecost attributes to a workload counted in its cost, each shown as its own row or column ([Configuration](docs/configuration.md#backend)).
 - **Rightsizing, optional:** request suggestions from the [Vertical Pod Autoscaler](https://github.com/kubernetes/autoscaler/tree/master/vertical-pod-autoscaler) or [Goldilocks](https://goldilocks.docs.fairwinds.com/), priced with OpenCost ([Optional: rightsizing](docs/installation.md#optional-rightsizing)).
 - **Cloud service costs, optional:** [Infracost](https://www.infracost.io/) estimates for RDS, S3 and other services OpenCost cannot see, pushed from CI and shown next to the Kubernetes cost ([Optional: cloud service costs](docs/installation.md#optional-cloud-service-costs)).
 - **Prometheus metrics, optional:** the cost of each Application per hour, labelled to join with `argocd_app_info`, plus recording rules and alerts ([Prometheus metrics](docs/metrics.md)).
@@ -67,11 +70,11 @@ These come from a test cluster with sample OpenCost data, in the Argo CD dark th
 
 ## Compared with the OpenCost UI
 
-Cost Intelligence for Argo CD gets its costs from OpenCost, and you can keep using the OpenCost UI alongside it.
+Cost Intelligence for Argo CD gets its costs from OpenCost (or Kubecost), and you can keep using the OpenCost UI alongside it.
 
 The OpenCost UI covers the whole cluster. It breaks cost down by Kubernetes objects, such as node, namespace, controller or pod, and you can build your own reports and dashboards there. Where OpenCost is set up for them, it also shows cloud bills, assets, external services and AI inference cost. For cloud services this project shows only the Infracost estimates your CI pushes, not the bills.
 
-Cost Intelligence for Argo CD works per Argo CD application. It counts only the controllers Argo CD manages for the application and measures it again at every sync, so the tab shows how much the last sync changed the cost. It also stores the cost of each day in PostgreSQL, for 400 days by default, so the history outlives OpenCost's own retention.
+Cost Intelligence for Argo CD works per Argo CD application. It counts only the controllers Argo CD manages for the application and measures it again at every sync and once a day, so the tab shows how much the last sync changed the cost. It also stores the cost of each day in PostgreSQL, for 400 days by default, so the history outlives OpenCost's own retention, and with Kubecost it covers every cluster Argo CD deploys to that Kubecost knows.
 
 Your Argo CD RBAC configuration controls who can see an application's cost and the cluster-wide page, and people sign in with the Argo CD login they already have. The optional Prometheus metrics are the exception, as anyone who can query that Prometheus sees every application's cost. The OpenCost UI does not come with a login of its own, so who can open it depends on how you expose it, for example with a port-forward or an ingress.
 
