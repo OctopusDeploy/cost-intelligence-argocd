@@ -28,6 +28,9 @@ DOCKER_RUN = docker run --rm -v "$(CURDIR):/repo" -w /repo
 # What the chart renders with each feature on, so kubeconform sees every optional object.
 HELM_TEMPLATE = helm template cost-intelligence-argocd ./helm --set postgres.auth.password=lint \
 	--set metrics.serviceMonitor.enabled=true --set metrics.prometheusRule.enabled=true
+# The objects of features.argoCd.shareWebhookToken, which render only with autoPatchArgoCd off.
+HELM_TEMPLATE_SHARE_TOKEN = helm template cost-intelligence-argocd ./helm --set postgres.auth.password=lint \
+	--set features.autoPatchArgoCd=false --set features.argoCd.shareWebhookToken=true --set webhook.existingSecret=webhook-token
 
 help:
 	@echo "Available targets:"
@@ -323,6 +326,7 @@ lint-manifests:
 	@echo "Validating the Kubernetes manifests..."
 	$(DOCKER_RUN) $(KUBECONFORM_IMAGE) -strict -summary -ignore-missing-schemas deploy
 	$(HELM_TEMPLATE) | docker run --rm -i $(KUBECONFORM_IMAGE) -strict -summary -ignore-missing-schemas -
+	$(HELM_TEMPLATE_SHARE_TOKEN) | docker run --rm -i $(KUBECONFORM_IMAGE) -strict -summary -ignore-missing-schemas -
 
 lint-dockerfile:
 	@echo "Linting the Dockerfiles..."
