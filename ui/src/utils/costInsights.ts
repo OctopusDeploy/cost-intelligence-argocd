@@ -40,7 +40,7 @@ export const measuredAtInstall = (record: CostData) => record.measuredOn === 'in
 
 // measuredAfterSync reports whether a record was measured right after a sync. The daily refresh's
 // records and install records are not: they never serve as the baseline of a change since the last sync.
-export const measuredAfterSync = (record: CostData) => record.measuredOn !== 'install' && record.measuredOn !== 'daily';
+const measuredAfterSync = (record: CostData) => record.measuredOn !== 'install' && record.measuredOn !== 'daily';
 
 // measuredByRefresh reports whether the service's daily refresh took the record, with no sync before it.
 export const measuredByRefresh = (record: CostData) => record.measuredOn === 'daily';
