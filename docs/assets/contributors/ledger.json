@@ -1,19 +1,19 @@
 {
   "repository": "OctopusDeploy/cost-intelligence-argocd",
   "default_branch": "main",
-  "from": "2026-09-23",
-  "to": "2026-12-21",
-  "pull_requests": 168,
+  "from": "2026-09-30",
+  "to": "2026-12-28",
+  "pull_requests": 186,
   "totals": {
-    "landed": 108,
-    "reviewed": 3,
-    "reviewed_with_feedback": 3,
+    "landed": 125,
+    "reviewed": 4,
+    "reviewed_with_feedback": 4,
     "commented": 5,
-    "merged": 108,
+    "merged": 125,
     "triaged": 0,
-    "maintenance": 45,
-    "authoring_weight": 193,
-    "reviewing_weight": 18
+    "maintenance": 49,
+    "authoring_weight": 229,
+    "reviewing_weight": 22
   },
   "size": {
     "buckets": [
@@ -21,76 +21,76 @@
         "name": "XS",
         "max": 10,
         "weight": 0.5,
-        "landed": 14
+        "landed": 16
       },
       {
         "name": "S",
         "max": 50,
         "weight": 1,
-        "landed": 34
+        "landed": 36
       },
       {
         "name": "M",
         "max": 250,
         "weight": 2,
-        "landed": 28
+        "landed": 34
       },
       {
         "name": "L",
         "weight": 3,
-        "landed": 32
+        "landed": 39
       }
     ],
-    "changed_lines": 39081,
-    "excluded_lines": 2040,
-    "counted_lines": 37041,
+    "changed_lines": 46170,
+    "excluded_lines": 2312,
+    "counted_lines": 43858,
     "unsized": 0,
     "review_feedback_multiplier": 2
   },
   "people": [
     {
       "login": "ppapapetrou76",
-      "landed": 106,
-      "reviewed": 3,
-      "reviewed_with_feedback": 3,
+      "landed": 122,
+      "reviewed": 4,
+      "reviewed_with_feedback": 4,
       "commented": 5,
-      "merged": 108,
+      "merged": 125,
       "triaged": 0,
-      "maintenance": 45,
-      "total": 222,
-      "authoring_weight": 187,
-      "reviewing_weight": 18
+      "maintenance": 49,
+      "total": 256,
+      "authoring_weight": 220,
+      "reviewing_weight": 22
     },
     {
       "login": "qmugnier",
-      "landed": 2,
+      "landed": 3,
       "reviewed": 0,
       "reviewed_with_feedback": 0,
       "commented": 0,
       "merged": 0,
       "triaged": 0,
       "maintenance": 0,
-      "total": 2,
-      "authoring_weight": 6,
+      "total": 3,
+      "authoring_weight": 9,
       "reviewing_weight": 0
     }
   ],
   "components": [
     {
       "name": "docs",
-      "landed": 32,
-      "touched": 75,
+      "landed": 35,
+      "touched": 84,
       "authors": 1,
       "landed_by": [
         {
           "login": "ppapapetrou76",
-          "landed": 32
+          "landed": 35
         }
       ],
       "median_time_to_merge_hours": 0.2,
-      "opened": 32,
+      "opened": 35,
       "median_first_response_hours": null,
-      "no_response": 32,
+      "no_response": 35,
       "reviews": 0,
       "reviewer_count": 0,
       "top_reviewer": "",
@@ -101,23 +101,23 @@
     },
     {
       "name": "pkg",
-      "landed": 22,
-      "touched": 26,
+      "landed": 27,
+      "touched": 34,
       "authors": 2,
       "landed_by": [
         {
           "login": "ppapapetrou76",
-          "landed": 20
+          "landed": 25
         },
         {
           "login": "qmugnier",
           "landed": 2
         }
       ],
-      "median_time_to_merge_hours": 0.3,
-      "opened": 23,
+      "median_time_to_merge_hours": 0.4,
+      "opened": 29,
       "median_first_response_hours": 217.9,
-      "no_response": 21,
+      "no_response": 27,
       "reviews": 2,
       "reviewer_count": 1,
       "top_reviewer": "ppapapetrou76",
@@ -129,46 +129,34 @@
           "reviews": 2
         }
       ],
-      "waiting": []
-    },
-    {
-      "name": "(root files)",
-      "landed": 18,
-      "touched": 78,
-      "authors": 1,
-      "landed_by": [
+      "waiting": [
         {
-          "login": "ppapapetrou76",
-          "landed": 18
+          "number": 206,
+          "title": "feat: refresh costs daily and reconcile Kubecost's late corrections in the daily history",
+          "author": "qmugnier",
+          "created_at": "2026-12-24T12:36:14Z"
         }
-      ],
-      "median_time_to_merge_hours": 0.2,
-      "opened": 18,
-      "median_first_response_hours": null,
-      "no_response": 18,
-      "reviews": 0,
-      "reviewer_count": 0,
-      "top_reviewer": "",
-      "top_reviewer_share": 0,
-      "reviewers_for_half": 0,
-      "reviewers": [],
-      "waiting": []
+      ]
     },
     {
       "name": "ui",
-      "landed": 15,
-      "touched": 28,
-      "authors": 1,
+      "landed": 21,
+      "touched": 34,
+      "authors": 2,
       "landed_by": [
         {
           "login": "ppapapetrou76",
-          "landed": 15
+          "landed": 20
+        },
+        {
+          "login": "qmugnier",
+          "landed": 1
         }
       ],
       "median_time_to_merge_hours": 0.4,
-      "opened": 20,
+      "opened": 25,
       "median_first_response_hours": 511.2,
-      "no_response": 19,
+      "no_response": 24,
       "reviews": 1,
       "reviewer_count": 1,
       "top_reviewer": "ppapapetrou76",
@@ -183,9 +171,32 @@
       "waiting": []
     },
     {
+      "name": "(root files)",
+      "landed": 19,
+      "touched": 93,
+      "authors": 1,
+      "landed_by": [
+        {
+          "login": "ppapapetrou76",
+          "landed": 19
+        }
+      ],
+      "median_time_to_merge_hours": 0.2,
+      "opened": 19,
+      "median_first_response_hours": null,
+      "no_response": 19,
+      "reviews": 0,
+      "reviewer_count": 0,
+      "top_reviewer": "",
+      "top_reviewer_share": 0,
+      "reviewers_for_half": 0,
+      "reviewers": [],
+      "waiting": []
+    },
+    {
       "name": "helm",
       "landed": 10,
-      "touched": 30,
+      "touched": 32,
       "authors": 1,
       "landed_by": [
         {
@@ -195,22 +206,20 @@
       ],
       "median_time_to_merge_hours": 0.1,
       "opened": 11,
-      "median_first_response_hours": null,
-      "no_response": 11,
-      "reviews": 0,
-      "reviewer_count": 0,
-      "top_reviewer": "",
-      "top_reviewer_share": 0,
-      "reviewers_for_half": 0,
-      "reviewers": [],
-      "waiting": [
+      "median_first_response_hours": 60.5,
+      "no_response": 10,
+      "reviews": 1,
+      "reviewer_count": 1,
+      "top_reviewer": "ppapapetrou76",
+      "top_reviewer_share": 1,
+      "reviewers_for_half": 1,
+      "reviewers": [
         {
-          "number": 179,
-          "title": "feat(helm): share the webhook token without patching the rest of Argo CD",
-          "author": "qmugnier",
-          "created_at": "2026-12-19T04:51:30Z"
+          "login": "ppapapetrou76",
+          "reviews": 1
         }
-      ]
+      ],
+      "waiting": []
     },
     {
       "name": ".github",
@@ -250,6 +259,52 @@
       "opened": 3,
       "median_first_response_hours": null,
       "no_response": 3,
+      "reviews": 0,
+      "reviewer_count": 0,
+      "top_reviewer": "",
+      "top_reviewer_share": 0,
+      "reviewers_for_half": 0,
+      "reviewers": [],
+      "waiting": []
+    },
+    {
+      "name": ".claude",
+      "landed": 1,
+      "touched": 1,
+      "authors": 1,
+      "landed_by": [
+        {
+          "login": "ppapapetrou76",
+          "landed": 1
+        }
+      ],
+      "median_time_to_merge_hours": 2,
+      "opened": 1,
+      "median_first_response_hours": null,
+      "no_response": 1,
+      "reviews": 0,
+      "reviewer_count": 0,
+      "top_reviewer": "",
+      "top_reviewer_share": 0,
+      "reviewers_for_half": 0,
+      "reviewers": [],
+      "waiting": []
+    },
+    {
+      "name": "cmd",
+      "landed": 1,
+      "touched": 13,
+      "authors": 1,
+      "landed_by": [
+        {
+          "login": "ppapapetrou76",
+          "landed": 1
+        }
+      ],
+      "median_time_to_merge_hours": 0.8,
+      "opened": 1,
+      "median_first_response_hours": null,
+      "no_response": 1,
       "reviews": 0,
       "reviewer_count": 0,
       "top_reviewer": "",
@@ -303,68 +358,50 @@
       "reviewers_for_half": 0,
       "reviewers": [],
       "waiting": []
-    },
-    {
-      "name": "cmd",
-      "landed": 0,
-      "touched": 10,
-      "authors": 0,
-      "landed_by": [],
-      "median_time_to_merge_hours": null,
-      "opened": 0,
-      "median_first_response_hours": null,
-      "no_response": 0,
-      "reviews": 0,
-      "reviewer_count": 0,
-      "top_reviewer": "",
-      "top_reviewer_share": 0,
-      "reviewers_for_half": 0,
-      "reviewers": [],
-      "waiting": []
     }
   ],
   "dropped": [
     {
       "reason": "branch_commits",
       "label": "PR-branch commits (replaced by one credit per merged PR)",
-      "count": 315,
+      "count": 382,
       "maintenance": false
     },
     {
       "reason": "closed_by_merge",
       "label": "\"Closed\" event fired by every merge",
-      "count": 139,
+      "count": 159,
       "maintenance": false
     },
     {
       "reason": "own_pr_reviews",
       "label": "Author replies counted as reviews",
+      "count": 81,
+      "maintenance": false
+    },
+    {
+      "reason": "review_requests",
+      "label": "Review requests",
       "count": 63,
       "maintenance": false
     },
     {
       "reason": "merge_commits",
       "label": "Merge commits on PR branches",
-      "count": 48,
+      "count": 53,
       "maintenance": false
     },
     {
       "reason": "force_pushes",
       "label": "Force-pushes (rebases re-push commits)",
-      "count": 37,
+      "count": 39,
       "maintenance": false
     },
     {
       "reason": "maintenance_merges",
       "label": "Merges of backport, dependency or bot PRs",
-      "count": 27,
+      "count": 30,
       "maintenance": true
-    },
-    {
-      "reason": "review_requests",
-      "label": "Review requests",
-      "count": 24,
-      "maintenance": false
     },
     {
       "reason": "maintenance_closes",
@@ -381,7 +418,7 @@
     {
       "reason": "own_pr_comments",
       "label": "Author comments on their own PR",
-      "count": 11,
+      "count": 12,
       "maintenance": false
     },
     {
@@ -393,7 +430,7 @@
     {
       "reason": "maintenance_reviews",
       "label": "Reviews on backport, dependency or bot PRs",
-      "count": 6,
+      "count": 7,
       "maintenance": true
     },
     {
