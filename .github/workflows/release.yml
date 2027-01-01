@@ -67,7 +67,7 @@ jobs:
       - name: Go tests
         run: go test ./...
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: '22'
           cache: npm
@@ -251,7 +251,7 @@ jobs:
             --version "${{ steps.version.outputs.tag }}" \
             --app-version "${{ steps.version.outputs.tag }}"
 
-      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128  # v2.0.4
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965  # v2.0.5
 
       # Artifact Hub reads artifacthub-repo.yml from this tag of the chart's repository,
       # not from git; it holds the repository ID that makes us its verified publisher.
@@ -294,7 +294,7 @@ jobs:
           path: dist
 
       - name: Create Release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3  # v3.0.4
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5  # v3.1.1
         with:
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
